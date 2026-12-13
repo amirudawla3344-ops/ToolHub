@@ -53,6 +53,7 @@ jobs:
           api-level: ${{ env.ANDROID_SDK_VERSION }}
           ndk-version: 'r26c'
           cmdline-tools-version: 'latest'
+          licenses: 'all'
       
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
