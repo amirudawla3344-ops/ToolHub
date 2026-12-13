@@ -1,0 +1,218 @@
+name: Build & Release ToolHub
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'Build type'
+        required: true
+        default: 'release'
+        type: choice
+        options:
+          - debug
+          - release
+      upload_release:
+        description: 'Upload to GitHub Release'
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  JAVA_VERSION: '17'
+  ANDROID_SDK_VERSION: '34'
+
+jobs:
+  build:
+    name: Build APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: 'gradle'
+      
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          api-level: ${{ env.ANDROID_SDK_VERSION }}
+          ndk-version: 'r26c'
+          cmdline-tools-version: 'latest'
+      
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.5'
+      
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+      
+      - name: Build Debug APK
+        if: github.event.inputs.build_type == 'debug' || github.event_name != 'workflow_dispatch'
+        run: ./gradlew assembleDebug --no-daemon
+      
+      - name: Build Release APK
+        if: github.event.inputs.build_type == 'release'
+        run: ./gradlew assembleRelease --no-daemon
+      
+      - name: Upload Debug APK
+        if: github.event.inputs.build_type == 'debug' || github.event_name != 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: toolhub-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
+      
+      - name: Upload Release APK
+        if: github.event.inputs.build_type == 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: toolhub-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          retention-days: 30
+      
+      - name: Get Version
+        id: version
+        run: |
+          VERSION=$(grep "versionName" app/build.gradle.kts | sed 's/.*versionName = "\(.*\)".*/\1/')
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+      
+      - name: Create Release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.event.inputs.upload_release != 'false'
+        uses: softprops/action-gh-release@v1
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ToolHub ${{ steps.version.outputs.version }}
+          body: |
+            🎯 **ToolHub ${{ steps.version.outputs.version }}** - AI-powered tool discovery for Android
+            
+            ## ✨ Features
+            - 🤖 AI Brain chat interface (Hindi/English)
+            - 🔍 Live GitHub search for unlimited tools
+            - 📱 Unrooted tools priority (Termux compatible)
+            - 💻 Get original GitHub code
+            - ▶️ Install & run via Termux
+            - 🎨 3D dark theme UI with animations
+            
+            ## 📥 Install
+            1. Download APK from assets below
+            2. Install on Android 7.0+
+            3. Install Termux from F-Droid: https://f-droid.org/packages/com.termux/
+            4. Open ToolHub and chat with AI Brain!
+            
+            ## 💬 Example Commands
+            - `Show me 500 tools`
+            - `Only unrooted tools` 
+            - `Only net tools`
+            - `Only website tools`
+            - `Get code for nmap`
+            - `Run nmap`
+            
+            ## 🔒 Security
+            App only shows tools & code. User runs tools on own device with permission.
+            
+            ## 📱 Requirements
+            - Android 7.0+ (API 24)
+            - Termux (for running tools)
+            - Internet connection
+          draft: false
+          prerelease: false
+          files: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/apk/debug/app-debug.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      
+      - name: Create Release (Manual Trigger)
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.upload_release == 'true'
+        uses: softprops/action-gh-release@v1
+        with:
+          tag_name: v${{ steps.version.outputs.version }}-${{ github.run_number }}
+          name: ToolHub ${{ steps.version.outputs.version }}-build${{ github.run_number }}
+          body: |
+            🎯 **ToolHub Build ${{ github.run_number }}** - AI-powered tool discovery for Android
+            
+            Built from commit: ${{ github.sha }}
+            
+            ## ✨ Features
+            - 🤖 AI Brain chat interface (Hindi/English)
+            - 🔍 Live GitHub search for unlimited tools
+            - 📱 Unrooted tools priority (Termux compatible)
+            - 💻 Get original GitHub code
+            - ▶️ Install & run via Termux
+            - 🎨 3D dark theme UI with animations
+          draft: false
+          prerelease: true
+          files: |
+            app/build/outputs/apk/${{ github.event.inputs.build_type }}/app-${{ github.event.inputs.build_type }}.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  test:
+    name: Run Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: 'gradle'
+      
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          api-level: ${{ env.ANDROID_SDK_VERSION }}
+      
+      - name: Run Unit Tests
+        run: ./gradlew testDebugUnitTest --no-daemon
+      
+      - name: Run Lint
+        run: ./gradlew lintDebug --no-daemon
+        continue-on-error: true
+
+  deploy-firebase:
+    name: Deploy to Firebase App Distribution
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download Release APK
+        uses: actions/download-artifact@v4
+        with:
+          name: toolhub-release-apk
+          path: artifacts
+      
+      - name: Setup Firebase CLI
+        run: npm install -g firebase-tools
+      
+      - name: Deploy to Firebase App Distribution
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+        run: |
+          firebase appdistribution:distribute artifacts/app-release.apk \
+            --app ${{ secrets.FIREBASE_APP_ID }} \
+            --project ${{ secrets.FIREBASE_PROJECT_ID }} \
+            --groups testers \
+            --release-notes "ToolHub ${{ github.ref_name }} - Auto deploy from GitHub Actions"

@@ -1,0 +1,27 @@
+<resources>
+    <string name="app_name">ToolHub</string>
+    <string name="run_tool">Run Tool</string>
+    <string name="get_code">Get Code</string>
+    <string name="ai_brain_hint">Ask Brain... (e.g. \"Show me 300 tools\", \"Only net tools\")</string>
+    <string name="send">Send</string>
+    <string name="install">Install</string>
+    <string name="run">Run</string>
+    <string name="installed">Installed</string>
+    <string name="not_installed">Not Installed</string>
+    <string name="root_wala_hai">Root Wala Hai</string>
+    <string name="unroot_wala_hai">Unroot Wala Hai</string>
+    <string name="loading_tools">Tools dhoondh rahe hain...</string>
+    <string name="no_tools_found">Koi tool nahi mila</string>
+    <string name="error_occurred">Error aaya: %s</string>
+    <string name="installing">Install kar rahe hain...</string>
+    <string name="install_complete">Install ho gaya!</string>
+    <string name="install_failed">Install fail ho gaya</string>
+    <string name="running_tool">Tool chala rahe hain...</string>
+    <string name="tool_running">Tool chal raha hai</string>
+    <string name="github_search">GitHub par search kar rahe hain...</string>
+    <string name="fetching_code">Code la rahe hain...</string>
+    <string name="copied_to_clipboard">Clipboard pe copy ho gaya</string>
+    <string name="termux_not_found">Termux nahi mila. Please Termux install karein.</string>
+    <string name="grant_storage_permission">Storage permission dein</string>
+    <string name="welcome_message": "Namaste! Main ToolHub ka AI Brain hoon. Mujhe bolo kya chahiye:\n• \"Show me 300 tools\" - 300 tools dikhaunga\n• \"Only net tools\" - Sirf network tools\n• \"Only unroot tools\" - Sirf bina root ke tools\n• \"Only website tools\" - Website tools\n• Kisi tool ka naam bolo - Uska code dikhaunga"</string>
+</resources>
