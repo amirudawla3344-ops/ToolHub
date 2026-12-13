@@ -87,7 +87,10 @@ jobs:
       
       - name: Verify gradlew
         run: |
+          pwd
+          ls -la
           ls -la gradlew
+          file gradlew
           ./gradlew --version
       
       - name: Debug Environment
