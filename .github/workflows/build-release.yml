@@ -103,23 +103,15 @@ jobs:
           cat local.properties
       
       - name: Build Debug APK
-        if: github.event.inputs.build_type == 'debug' || github.event_name != 'workflow_dispatch'
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        run: echo "Skipping debug build for release test"
       
       - name: Build Release APK
-        if: github.event.inputs.build_type == 'release'
         run: ./gradlew assembleRelease --no-daemon --stacktrace
       
       - name: Upload Debug APK
-        if: github.event.inputs.build_type == 'debug' || github.event_name != 'workflow_dispatch'
-        uses: actions/upload-artifact@v4
-        with:
-          name: toolhub-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 30
+        run: echo "Skipping debug upload for release test"
       
       - name: Upload Release APK
-        if: github.event.inputs.build_type == 'release'
         uses: actions/upload-artifact@v4
         with:
           name: toolhub-release-apk
