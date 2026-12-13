@@ -85,6 +85,11 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
       
+      - name: Verify gradlew
+        run: |
+          ls -la gradlew
+          ./gradlew --version
+      
       - name: Debug Environment
         run: |
           echo "=== Environment Debug ==="
