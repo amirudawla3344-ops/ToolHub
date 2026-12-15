@@ -13,6 +13,8 @@ import com.toolhub.data.SettingsRepository
 import com.toolhub.model.BundledTools
 import com.toolhub.model.ChatMessage
 import com.toolhub.model.MessageType
+import com.toolhub.model.TerminalLine
+import com.toolhub.model.TerminalLineKind
 import com.toolhub.model.Tool
 import com.toolhub.model.ToolCategory
 import com.toolhub.model.ToolRepository
@@ -61,6 +63,30 @@ class MainViewModel @Inject constructor(
     val error = _error.asStateFlow()
 
     val settings: StateFlow<AppSettings> = settingsRepository.settings
+
+    private var terminalLineId = 0L
+
+    private val _terminalLines = MutableStateFlow<List<TerminalLine>>(initialTerminalLines())
+    val terminalLines = _terminalLines.asStateFlow()
+
+    private val _terminalRunning = MutableStateFlow(false)
+    val terminalRunning = _terminalRunning.asStateFlow()
+
+    private val _suggestedCommand = MutableStateFlow<String?>(null)
+    val suggestedCommand = _suggestedCommand.asStateFlow()
+
+    private fun nextTerminalId(): Long = ++terminalLineId
+
+    private fun initialTerminalLines(): List<TerminalLine> = listOf(
+        TerminalLine(nextTerminalId(), "NH - NetHunter Terminal (Kali style)", TerminalLineKind.INFO),
+        TerminalLine(nextTerminalId(), "Termux powered • AI command assistant ready", TerminalLineKind.AI),
+        TerminalLine(nextTerminalId(), "Command likho aur Run dabao, ya NH AI tab se Hindi/English me bolo.", TerminalLineKind.OUTPUT),
+        TerminalLine(nextTerminalId(), "Try: pkg update | pkg install git | git clone <repo> | ls -la | clear", TerminalLineKind.OUTPUT)
+    )
+
+    private fun appendTerminalLine(text: String, kind: TerminalLineKind) {
+        _terminalLines.value = _terminalLines.value + TerminalLine(nextTerminalId(), text, kind)
+    }
 
     init {
         observeData()
@@ -547,6 +573,137 @@ class MainViewModel @Inject constructor(
         return list.firstOrNull { it.name.equals(clean, ignoreCase = true) }
             ?: list.firstOrNull { it.name.contains(clean, ignoreCase = true) }
             ?: list.firstOrNull { clean.contains(it.name, ignoreCase = true) }
+    }
+
+    fun runTerminalCommand(raw: String) {
+        val cmd = raw.trim()
+        if (cmd.isEmpty()) return
+        viewModelScope.launch {
+            appendTerminalLine("root@nethunter:~# $cmd", TerminalLineKind.COMMAND)
+            if (cmd.equals("clear", ignoreCase = true) || cmd.equals("cls", ignoreCase = true)) {
+                _terminalLines.value = emptyList()
+                return@launch
+            }
+            _terminalRunning.value = true
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    termuxManager.runViaTermux(application, "NetHunter", cmd)
+                }
+                appendTerminalLine(result.trim().ifBlank { "(no output)" }, TerminalLineKind.OUTPUT)
+            } catch (e: Exception) {
+                appendTerminalLine("Execution failed: ${e.message}", TerminalLineKind.ERROR)
+            } finally {
+                _terminalRunning.value = false
+            }
+        }
+    }
+
+    fun sendTerminalCommandToTermux(raw: String) {
+        val cmd = raw.trim()
+        if (cmd.isEmpty()) return
+        viewModelScope.launch {
+            appendTerminalLine("root@nethunter:~# $cmd", TerminalLineKind.COMMAND)
+            val message = try {
+                if (!termuxManager.isTermuxInstalled(application)) {
+                    "Termux not installed. F-Droid se Termux install karo."
+                } else {
+                    var result = "Command sent to Termux"
+                    termuxManager.executeInTermux(application, cmd) { msg -> result = msg }
+                    result
+                }
+            } catch (e: Exception) {
+                "Termux error: ${e.message}"
+            }
+            appendTerminalLine(
+                message,
+                if (message.startsWith("Command sent")) TerminalLineKind.INFO else TerminalLineKind.ERROR
+            )
+        }
+    }
+
+    fun clearTerminal() {
+        _terminalLines.value = emptyList()
+        _suggestedCommand.value = null
+    }
+
+    fun dismissSuggestedCommand() {
+        _suggestedCommand.value = null
+    }
+
+    fun suggestCommand(raw: String) {
+        val prompt = raw.trim()
+        if (prompt.isEmpty()) return
+        viewModelScope.launch {
+            val current = settings.value
+            val provider = current.selectedProvider
+            val model = current.selectedModel
+            val keys = if (provider != null) current.keysFor(provider) else emptyList()
+            if (provider == null || model.isBlank() || keys.isEmpty()) {
+                _error.value = "Settings me API key aur model select karo."
+                appendTerminalLine("NH AI: Settings me API key aur model select karo.", TerminalLineKind.ERROR)
+                return@launch
+            }
+            _terminalRunning.value = true
+            _error.value = null
+            try {
+                appendTerminalLine("nh-ai> $prompt", TerminalLineKind.AI)
+                val reply = aiChatService.sendChat(
+                    provider = provider,
+                    model = model,
+                    keys = keys,
+                    systemPrompt = buildNhSystemPrompt(),
+                    history = emptyList(),
+                    userPrompt = prompt
+                )
+                val cmd = extractTerminalCommand(reply)
+                if (cmd.isNotBlank()) {
+                    _suggestedCommand.value = cmd
+                    appendTerminalLine("AI suggestion ready: $cmd", TerminalLineKind.AI)
+                } else {
+                    appendTerminalLine(reply.trim().ifBlank { "(empty reply)" }, TerminalLineKind.AI)
+                }
+            } catch (e: Exception) {
+                _error.value = e.message
+                appendTerminalLine("AI error: ${e.message}", TerminalLineKind.ERROR)
+            } finally {
+                _terminalRunning.value = false
+            }
+        }
+    }
+
+    private fun buildNhSystemPrompt(): String = buildString {
+        appendLine("You are NH AI, the command assistant inside the NetHunter (NH) page of an Android app.")
+        appendLine("Turn the user's request (Hindi, Hinglish or English) into ONE safe shell command for Termux (Kali NetHunter style).")
+        appendLine("Always reply in this exact format:")
+        appendLine("CMD: <one shell command line>")
+        appendLine("You may chain steps with && or ; but keep everything on one line.")
+        appendLine("If the user only asks a question or needs an explanation, answer briefly without CMD:.")
+        appendLine("Examples:")
+        appendLine("User: git install karo -> CMD: pkg update && pkg install -y git")
+        appendLine("User: nmap install karo -> CMD: pkg install -y nmap")
+        appendLine("User: files dikhao -> CMD: ls -la")
+        appendLine("Never suggest destructive commands like rm -rf / or formatting storage.")
+    }
+
+    private fun extractTerminalCommand(reply: String): String {
+        val cmdLine = reply.lines().firstOrNull { it.trim().startsWith("CMD:", ignoreCase = true) }
+        if (cmdLine != null) {
+            return cmdLine.substringAfter(":", "").trim().trim('`')
+        }
+        val text = reply.trim()
+        val fenceStart = text.indexOf("```")
+        if (fenceStart >= 0) {
+            val after = text.substring(fenceStart + 3)
+            val firstNewline = after.indexOf('\n')
+            if (firstNewline >= 0) {
+                val content = after.substring(firstNewline + 1)
+                val end = content.indexOf("```")
+                val code = (if (end >= 0) content.substring(0, end) else content).trim()
+                val firstLine = code.lines().firstOrNull { it.isNotBlank() }?.trim()
+                if (!firstLine.isNullOrBlank()) return firstLine
+            }
+        }
+        return ""
     }
 
     fun addApiKey(provider: ApiProvider, key: String) {

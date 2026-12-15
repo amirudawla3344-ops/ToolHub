@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -86,7 +87,8 @@ fun ToolHubScreen(viewModel: MainViewModel) {
                         0 -> AiChatScreen(viewModel = viewModel, onOpenSettings = { showSettings = true })
                         1 -> ToolsScreen(viewModel = viewModel)
                         2 -> DownloadsScreen(viewModel = viewModel)
-                        else -> FavoritesScreen(viewModel = viewModel)
+                        3 -> FavoritesScreen(viewModel = viewModel)
+                        else -> NetHunterScreen(viewModel = viewModel, onOpenSettings = { showSettings = true })
                     }
                 }
                 BottomNav(selectedTab = selectedTab, onSelect = { selectedTab = it })
@@ -95,13 +97,20 @@ fun ToolHubScreen(viewModel: MainViewModel) {
     }
 }
 
+private data class NavItem(
+    val label: String,
+    val icon: ImageVector? = null,
+    val badge: String = ""
+)
+
 @Composable
 private fun BottomNav(selectedTab: Int, onSelect: (Int) -> Unit) {
-    val items: List<Pair<String, ImageVector>> = listOf(
-        "AI" to Icons.Filled.AutoAwesome,
-        "Tools" to Icons.Filled.Build,
-        "Downloads" to Icons.Filled.Download,
-        "Favorites" to Icons.Filled.Star
+    val items: List<NavItem> = listOf(
+        NavItem("AI", icon = Icons.Filled.AutoAwesome),
+        NavItem("Tools", icon = Icons.Filled.Build),
+        NavItem("Downloads", icon = Icons.Filled.Download),
+        NavItem("Favorites", icon = Icons.Filled.Star),
+        NavItem("NH", badge = "NH")
     )
     val shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
     Box(
@@ -118,7 +127,7 @@ private fun BottomNav(selectedTab: Int, onSelect: (Int) -> Unit) {
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            items.forEachIndexed { index, (label, icon) ->
+            items.forEachIndexed { index, item ->
                 val selected = selectedTab == index
                 val itemShape = RoundedCornerShape(16.dp)
                 Column(
@@ -136,13 +145,39 @@ private fun BottomNav(selectedTab: Int, onSelect: (Int) -> Unit) {
                         .padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(
-                        icon,
-                        contentDescription = label,
-                        tint = if (selected) NeonCyan else Color(0xFF8CA0BC)
-                    )
+                    val icon = item.icon
+                    if (icon != null) {
+                        Icon(
+                            icon,
+                            contentDescription = item.label,
+                            tint = if (selected) NeonCyan else Color(0xFF8CA0BC)
+                        )
+                    } else {
+                        val badgeShape = RoundedCornerShape(6.dp)
+                        Box(
+                            Modifier
+                                .height(24.dp)
+                                .clip(badgeShape)
+                                .background(
+                                    if (selected) Brush.horizontalGradient(
+                                        listOf(Color(0xFF36C5FF), Color(0xFF1B4FD8))
+                                    ) else Brush.horizontalGradient(
+                                        listOf(Color(0xFF26344B), Color(0xFF26344B))
+                                    )
+                                )
+                                .padding(horizontal = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                item.badge,
+                                color = if (selected) Color(0xFF030914) else Color(0xFFB6C2D4),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
                     Text(
-                        label,
+                        item.label,
                         color = if (selected) Color.White else Color(0xFF8CA0BC),
                         fontSize = 10.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
