@@ -109,6 +109,15 @@ jobs:
           echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
           cat local.properties
       
+      - name: Create signing keystore
+        run: |
+          keytool -genkeypair -v \
+            -keystore app/release.keystore \
+            -alias toolhub \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass android -keypass android \
+            -dname "CN=ToolHub, OU=Development, O=ToolHub, L=Unknown, ST=Unknown, C=IN"
+      
       - name: Build Debug APK
         run: echo "Skipping debug build for release test"
       
