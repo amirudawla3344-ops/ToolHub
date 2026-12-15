@@ -301,6 +301,22 @@ class AiBrainService @Inject constructor(
         }
     }
 
+    suspend fun searchRepositories(query: String, count: Int = 10, category: ToolCategory? = null): List<Tool> {
+        return try {
+            val response = gitHubApiService.searchRepositories(query, perPage = count)
+            response.items.map { repo -> convertToTool(repo, category) }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun findToolByName(name: String): Tool? {
+        val clean = name.trim()
+        if (clean.isEmpty()) return null
+        val results = searchRepositories("$clean in:name", count = 5)
+        return results.firstOrNull()
+    }
+
     suspend fun getToolCode(owner: String, repo: String): String {
         return try {
             val readme = gitHubApiService.getReadme(owner, repo)

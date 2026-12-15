@@ -53,6 +53,18 @@ class ToolRepository @Inject constructor(
         toolDao.clearAllTools()
     }
 
+    suspend fun deleteTool(id: String) {
+        toolDao.deleteToolById(id)
+    }
+
+    fun getAllToolsFlow(): Flow<List<Tool>> = toolDao.getAllTools()
+
+    fun getDownloadedToolsFlow(): Flow<List<Tool>> = toolDao.getDownloadedTools()
+
+    fun getFavoriteToolsFlow(): Flow<List<Tool>> = toolDao.getFavoriteTools()
+
+    fun getAllMessagesFlow(): Flow<List<ChatMessage>> = chatMessageDao.getAllMessages()
+
     fun getAllMessages(): LiveData<List<ChatMessage>> {
         return chatMessageDao.getAllMessages().asLiveData()
     }

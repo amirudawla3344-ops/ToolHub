@@ -4,33 +4,49 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.toolhub.ai.AiBrainService
+import com.toolhub.ai.AiChatService
 import com.toolhub.ai.AiResponse
+import com.toolhub.ai.ApiProvider
+import com.toolhub.ai.ChatTurn
+import com.toolhub.data.AppSettings
+import com.toolhub.data.SettingsRepository
+import com.toolhub.model.BundledTools
 import com.toolhub.model.ChatMessage
 import com.toolhub.model.MessageType
 import com.toolhub.model.Tool
+import com.toolhub.model.ToolCategory
 import com.toolhub.model.ToolRepository
 import com.toolhub.util.TermuxManager
+import com.toolhub.util.ToolDownloader
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @HiltViewModel
 class MainViewModel @Inject constructor(
     private val aiBrainService: AiBrainService,
+    private val aiChatService: AiChatService,
     private val toolRepository: ToolRepository,
+    private val settingsRepository: SettingsRepository,
     private val termuxManager: TermuxManager,
     @ApplicationContext private val application: Context
 ) : ViewModel() {
 
-    private val _tools = MutableStateFlow<List<Tool>>(emptyList())
-    val tools = _tools.asStateFlow()
+    private val _toolList = MutableStateFlow<List<Tool>>(emptyList())
+    val toolList = _toolList.asStateFlow()
 
-    private val _filteredTools = MutableStateFlow<List<Tool>>(emptyList())
-    val filteredTools = _filteredTools.asStateFlow()
+    private val _downloadedTools = MutableStateFlow<List<Tool>>(emptyList())
+    val downloadedTools = _downloadedTools.asStateFlow()
+
+    private val _favoriteTools = MutableStateFlow<List<Tool>>(emptyList())
+    val favoriteTools = _favoriteTools.asStateFlow()
 
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val messages = _messages.asStateFlow()
@@ -38,200 +54,536 @@ class MainViewModel @Inject constructor(
     private val _isLoading = MutableStateFlow(false)
     val isLoading = _isLoading.asStateFlow()
 
+    private val _statusMessage = MutableStateFlow("")
+    val statusMessage = _statusMessage.asStateFlow()
+
     private val _error = MutableStateFlow<String?>(null)
     val error = _error.asStateFlow()
 
-    private val _selectedTool = MutableStateFlow<Tool?>(null)
-    val selectedTool = _selectedTool.asStateFlow()
-
-    private val _showCode = MutableStateFlow(false)
-    val showCode = _showCode.asStateFlow()
-
-    private val _codeContent = MutableStateFlow<String>("")
-    val codeContent = _codeContent.asStateFlow()
-
-    private val _currentCategory = MutableStateFlow<com.toolhub.model.ToolCategory?>(null)
-    val currentCategory = _currentCategory.asStateFlow()
+    val settings: StateFlow<AppSettings> = settingsRepository.settings
 
     init {
-        loadMessages()
+        observeData()
+        seedBundledTools()
     }
 
-    private fun loadMessages() {
+    private fun seedBundledTools() {
+        if (settingsRepository.isBundledSeeded()) return
         viewModelScope.launch {
-            toolRepository.getAllMessages().observeForever { messages ->
-                _messages.value = messages
-            }
+            toolRepository.insertTools(BundledTools.toTools())
+            settingsRepository.markBundledSeeded()
         }
     }
 
-    fun processUserQuery(query: String) {
-        val userMessage = ChatMessage(
-            content = query,
-            isUser = true,
-            messageType = MessageType.TEXT
-        )
-        addMessage(userMessage)
-
-        val response = aiBrainService.processQuery(query)
-        handleAiResponse(response, query)
-    }
-
-    private fun handleAiResponse(response: AiResponse, originalQuery: String) {
-        when (response) {
-            is AiResponse.SearchTools -> {
-                searchTools(response.count, response.category, response.onlyUnrooted)
-            }
-            is AiResponse.FilterTools -> {
-                filterTools(response.category, response.onlyUnrooted)
-            }
-            is AiResponse.GetCode -> {
-                getToolCode(response.toolName)
-            }
-            is AiResponse.RunTool -> {
-                runTool(response.toolName)
-            }
-            is AiResponse.Chat -> {
-                addBotMessage("Samajh nahi aaya. Try: \"Show me 300 tools\" ya \"Only net tools\" ya \"Show me unroot tools\"")
-            }
+    private fun observeData() {
+        viewModelScope.launch {
+            toolRepository.getAllMessagesFlow().collect { _messages.value = it }
+        }
+        viewModelScope.launch {
+            toolRepository.getAllToolsFlow().collect { _toolList.value = it }
+        }
+        viewModelScope.launch {
+            toolRepository.getDownloadedToolsFlow().collect { _downloadedTools.value = it }
+        }
+        viewModelScope.launch {
+            toolRepository.getFavoriteToolsFlow().collect { _favoriteTools.value = it }
         }
     }
 
-    private fun searchTools(count: Int, category: com.toolhub.model.ToolCategory?, onlyUnrooted: Boolean) {
-        _isLoading.value = true
-        _currentCategory.value = category
+    fun sendMessage(raw: String) {
+        val text = raw.trim()
+        if (text.isEmpty()) return
 
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch {
+            toolRepository.insertMessage(ChatMessage(content = text, isUser = true))
+
+            val local = parseLocalAction(text)
+            if (local != null) {
+                performAction(local)
+                return@launch
+            }
+
+            val current = settings.value
+            val provider = current.selectedProvider
+            val model = current.selectedModel
+            val keys = if (provider != null) current.keysFor(provider) else emptyList()
+
+            if (provider == null || model.isBlank() || keys.isEmpty()) {
+                val response = aiBrainService.processQuery(text)
+                handleLegacyResponse(response)
+                return@launch
+            }
+
+            _isLoading.value = true
             try {
-                val tools = aiBrainService.searchTools(count, category, onlyUnrooted)
-                _tools.value = tools
-                _filteredTools.value = tools
-
-                toolRepository.insertTools(tools)
-
-                val categoryName = category?.name?.let { " ($it)" } ?: ""
-                val unrootedText = if (onlyUnrooted) " (Sirf Unrooted)" else ""
-                addBotMessage("Mil gaye ${tools.size} tools$categoryName$unrootedText! Neeche list mein hain.")
+                val history = _messages.value
+                    .takeLast(12)
+                    .filterNot { it.isUser && it.content == text }
+                    .map { ChatTurn(if (it.isUser) "user" else "assistant", it.content) }
+                val reply = aiChatService.sendChat(
+                    provider = provider,
+                    model = model,
+                    keys = keys,
+                    systemPrompt = buildSystemPrompt(),
+                    history = history,
+                    userPrompt = text
+                )
+                handleAiReply(reply)
             } catch (e: Exception) {
-                _error.value = "Search failed: ${e.message}"
-                addBotMessage("Error: ${e.message}")
+                _error.value = e.message
+                toolRepository.insertMessage(
+                    ChatMessage(
+                        content = "AI error: ${e.message}",
+                        isUser = false,
+                        messageType = MessageType.ERROR
+                    )
+                )
             } finally {
                 _isLoading.value = false
             }
         }
     }
 
-    private fun filterTools(category: com.toolhub.model.ToolCategory?, onlyUnrooted: Boolean) {
-        _currentCategory.value = category
-        val allTools = _tools.value
-        var filtered = if (category == null) {
-            allTools
-        } else {
-            allTools.filter { it.category == category }
-        }
-        
-        if (onlyUnrooted) {
-            filtered = filtered.filter { !it.requiresRoot }
-        }
-        
-        _filteredTools.value = filtered
-
-        val categoryName = category?.name?.let { " ($it)" } ?: " (All)"
-        val unrootedText = if (onlyUnrooted) " + Unrooted Only" else ""
-        addBotMessage("Filtered: ${filtered.size} tools$categoryName$unrootedText dikha raha hoon.")
+    private fun buildSystemPrompt(): String = buildString {
+        appendLine("You are ToolHub AI, a helpful assistant inside an Android app that manages command-line tools from GitHub.")
+        appendLine("You can control the app. If the user asks to perform an app action, reply ONLY with one line in this exact format:")
+        appendLine("ACTION:ADD|<tool name>")
+        appendLine("ACTION:DOWNLOAD|<tool name>")
+        appendLine("ACTION:RUN|<tool name>")
+        appendLine("ACTION:FAVORITE|<tool name>")
+        appendLine("ACTION:SEARCH|<query>")
+        appendLine("ACTION:REMOVE|<tool name>")
+        appendLine("If no app action is needed, reply normally and briefly in the user's language (Hindi/Hinglish/English).")
+        appendLine("Current tools in list: ${_toolList.value.size}.")
     }
 
-    fun onToolClick(tool: Tool) {
-        _selectedTool.value = tool
-    }
-
-    fun onGetCodeClick(tool: Tool) {
-        _selectedTool.value = tool
-        getToolCode(tool.name)
-    }
-
-    fun onRunToolClick(tool: Tool) {
-        _selectedTool.value = tool
-        runTool(tool.name)
-    }
-
-    private fun getToolCode(toolName: String) {
-        val tool = _tools.value.find { it.name.contains(toolName, ignoreCase = true) }
-            ?: _selectedTool.value
-
-        tool?.let {
-            _isLoading.value = true
-            _showCode.value = true
-
-            viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    val code = aiBrainService.getToolCode(it.repoOwner, it.repoName)
-                    _codeContent.value = code
-                    addBotMessage("Code mil gaya for ${it.name}:\n\n$code", MessageType.TOOL_CODE, listOf(it.id))
-                } catch (e: Exception) {
-                    _codeContent.value = "Error fetching code: ${e.message}"
-                    addBotMessage("Code fetch failed: ${e.message}", MessageType.ERROR)
-                } finally {
-                    _isLoading.value = false
-                }
+    private suspend fun handleAiReply(reply: String) {
+        val trimmed = reply.trim()
+        val actionLine = trimmed.lines().firstOrNull { it.trim().startsWith("ACTION:", ignoreCase = true) }
+        if (actionLine != null) {
+            val parts = actionLine.substringAfter("ACTION:", "").split("|", limit = 2)
+            val verb = parts.getOrNull(0)?.trim()?.uppercase() ?: ""
+            val value = parts.getOrNull(1)?.trim() ?: ""
+            val local = when (verb) {
+                "ADD" -> LocalAction.Add(value)
+                "DOWNLOAD", "INSTALL" -> LocalAction.Download(value)
+                "RUN" -> LocalAction.Run(value)
+                "FAVORITE" -> LocalAction.Favorite(value)
+                "REMOVE" -> LocalAction.Remove(value)
+                "SEARCH" -> LocalAction.Search(value, 50, null, false)
+                else -> null
             }
-        } ?: addBotMessage("Tool nahi mila: $toolName")
-    }
-
-    private fun runTool(toolName: String) {
-        val tool = _tools.value.find { it.name.contains(toolName, ignoreCase = true) }
-            ?: _selectedTool.value
-
-        tool?.let {
-            addBotMessage("Checking ${it.name}...", MessageType.TOOL_RUN)
-
-            viewModelScope.launch(Dispatchers.IO) {
-                val isInstalled = termuxManager.checkToolInTermux(it.runCommand)
-
-                if (isInstalled) {
-                    val output = termuxManager.runViaTermux(
-                        application,
-                        it.runCommand,
-                        it.runCommand
-                    )
-                    addBotMessage("${it.name} chal raha hai:\n$output", MessageType.TOOL_RUN, listOf(it.id))
-                } else {
-                    addBotMessage("${it.name} installed nahi hai. Install karna chahte ho?", MessageType.TOOL_INSTALL, listOf(it.id))
-                }
-            }
-        } ?: addBotMessage("Tool nahi mila: $toolName")
-    }
-
-    fun installSelectedTool() {
-        _selectedTool.value?.let { tool ->
-            addBotMessage("Installing ${tool.name}...", MessageType.TOOL_INSTALL, listOf(tool.id))
-
-            viewModelScope.launch(Dispatchers.IO) {
-                val result = termuxManager.installViaTermux(application, tool.name, tool.installCommand)
-                addBotMessage("Install result: $result", MessageType.TOOL_INSTALL, listOf(tool.id))
+            if (local != null && value.isNotBlank()) {
+                performAction(local)
+                return
             }
         }
-    }
-
-    private fun addMessage(message: ChatMessage) {
-        viewModelScope.launch {
-            toolRepository.insertMessage(message)
-        }
-    }
-
-    private fun addBotMessage(content: String, type: MessageType = MessageType.TEXT, relatedTools: List<String> = emptyList()) {
-        val message = ChatMessage(
-            content = content,
-            isUser = false,
-            messageType = type,
-            relatedTools = relatedTools
+        toolRepository.insertMessage(
+            ChatMessage(content = trimmed.ifBlank { "..." }, isUser = false)
         )
-        addMessage(message)
     }
 
-    fun closeCodeView() {
-        _showCode.value = false
-        _codeContent.value = ""
+    private suspend fun handleLegacyResponse(response: AiResponse) {
+        when (response) {
+            is AiResponse.SearchTools -> {
+                performAction(LocalAction.Search("", response.count, response.category, response.onlyUnrooted))
+            }
+            is AiResponse.FilterTools -> {
+                val filtered = _toolList.value.filter { tool ->
+                    (response.category == null || tool.category == response.category) &&
+                        (!response.onlyUnrooted || !tool.requiresRoot)
+                }
+                toolRepository.insertMessage(
+                    ChatMessage(
+                        content = "Filtered: ${filtered.size} tools. Tools page pe dekho.",
+                        isUser = false,
+                        messageType = MessageType.TOOL_LIST,
+                        relatedTools = filtered.take(20).map { it.id }
+                    )
+                )
+            }
+            is AiResponse.GetCode -> {
+                val tool = findToolInDb(response.toolName)
+                if (tool != null) {
+                    val code = aiBrainService.getToolCode(tool.repoOwner, tool.repoName)
+                    toolRepository.insertMessage(
+                        ChatMessage(
+                            content = "Code for ${tool.name}:\n\n$code",
+                            isUser = false,
+                            messageType = MessageType.TOOL_CODE,
+                            relatedTools = listOf(tool.id)
+                        )
+                    )
+                } else {
+                    toolRepository.insertMessage(
+                        ChatMessage(content = "Tool nahi mila: ${response.toolName}", isUser = false, messageType = MessageType.ERROR)
+                    )
+                }
+            }
+            is AiResponse.RunTool -> performAction(LocalAction.Run(response.toolName))
+            is AiResponse.Chat -> {
+                toolRepository.insertMessage(
+                    ChatMessage(
+                        content = "Sawal samajh nahi aaya. AI chat ke liye Settings me Groq / Gemini / OpenRouter API key add karo. Ya try karo: \"show me 50 tools\", \"add nmap tool\", \"download yt-dlp\", \"run yt-dlp\".",
+                        isUser = false
+                    )
+                )
+            }
+        }
+    }
+
+    private fun parseLocalAction(text: String): LocalAction? {
+        val lower = text.lowercase().trim()
+
+        if (lower == "list" || (lower.contains("list") && (lower.contains("downloaded") || lower.contains("favorite") || lower.contains("favourite") || lower.contains("saved")))) {
+            return LocalAction.ShowList
+        }
+
+        if (lower.contains("download") || lower.contains("install")) {
+            val name = nameAfter(text, listOf("download", "install", "daal", "dal"))
+            if (name.isNotBlank()) return LocalAction.Download(name)
+        }
+
+        if (Regex("(^|\\s)(run|chalao|chala|start|open|baja)(\\s|$)").containsMatchIn(lower)) {
+            val name = nameAfter(text, listOf("run", "chalao", "chala", "start", "open", "baja"))
+            if (name.isNotBlank()) return LocalAction.Run(name)
+        }
+
+        if (lower.contains("favorite") || lower.contains("favourite") || lower.contains("save") || lower.contains("pasand")) {
+            val name = nameAfter(text, listOf("favorite", "favourite", "save", "pasand"))
+            if (name.isNotBlank()) return LocalAction.Favorite(name)
+        }
+
+        if (lower.contains("remove") || lower.contains("delete") || lower.contains("hatao") || lower.contains("hata")) {
+            val name = nameAfter(text, listOf("remove", "delete", "hatao", "hata"))
+            if (name.isNotBlank()) return LocalAction.Remove(name)
+        }
+
+        if (lower.contains("add") && (lower.contains("tool") || lower.contains("list"))) {
+            val name = nameAfter(text, listOf("add"))
+            if (name.isNotBlank()) return LocalAction.Add(name)
+        }
+
+        if (lower.contains("show") && (lower.contains("tool") || lower.contains("list"))) {
+            val response = aiBrainService.processQuery(text)
+            if (response is AiResponse.SearchTools) {
+                return LocalAction.Search(text, response.count, response.category, response.onlyUnrooted)
+            }
+            return LocalAction.Search(text, 30, null, false)
+        }
+
+        if (lower.startsWith("only") || lower.contains("filter")) {
+            return when (val response = aiBrainService.processQuery(text)) {
+                is AiResponse.SearchTools -> LocalAction.Search(text, response.count, response.category, response.onlyUnrooted)
+                is AiResponse.FilterTools -> LocalAction.Search(text, 50, response.category, response.onlyUnrooted)
+                else -> null
+            }
+        }
+
+        if (lower.contains("search") || lower.contains("find") || lower.contains("dhoond") || lower.contains("dhundh")) {
+            val name = nameAfter(text, listOf("search", "find", "dhoond", "dhundh"))
+            if (name.isNotBlank()) return LocalAction.Add(name)
+        }
+
+        return null
+    }
+
+    private fun nameAfter(text: String, keywords: List<String>): String {
+        val lower = text.lowercase()
+        var after = ""
+        for (keyword in keywords) {
+            val index = lower.indexOf(keyword)
+            if (index >= 0) {
+                after = text.substring(index + keyword.length)
+                break
+            }
+        }
+        val cleaned = cleanToolName(after)
+        return if (cleaned.isNotBlank()) cleaned else cleanToolName(text)
+    }
+
+    private fun cleanToolName(raw: String): String {
+        val trimmed = raw.trim().trim('"', '\'', '.', ',', '!', '?', ':', ';')
+        val stop = setOf(
+            "tool", "tools", "ko", "ka", "ki", "karo", "kar", "karu", "karna", "karne", "do", "please", "plz", "pls",
+            "list", "me", "mein", "se", "github", "wala", "wali", "hai", "ai", "meri", "my", "new", "aur", "bhi",
+            "matlab", "jaldi", "ab", "for", "the", "a", "an", "of", "to", "in", "on", "iska", "iski", "naam", "name",
+            "add", "download", "install", "run", "chalao", "chala", "start", "favorite", "favourite", "save", "remove",
+            "delete", "hatao", "hata", "dhoond", "dhundh", "search", "find", "show", "lao", "open", "baja", "pasand",
+            "mujhe", "muje", "yaar", "bhai", "daal", "dal", "ek", "or"
+        )
+        val tokens = trimmed.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return ""
+        val kept = tokens.dropWhile { it.lowercase() in stop }.dropLastWhile { it.lowercase() in stop }
+        return kept.joinToString(" ").trim()
+    }
+
+    private suspend fun performAction(action: LocalAction) {
+        when (action) {
+            is LocalAction.Search -> searchTools(action.count, action.category, action.onlyUnrooted)
+            is LocalAction.Add -> addToolByName(action.name)
+            is LocalAction.Download -> downloadByName(action.name)
+            is LocalAction.Run -> runByName(action.name)
+            is LocalAction.Favorite -> toggleFavoriteByName(action.name)
+            is LocalAction.Remove -> removeToolByName(action.name)
+            LocalAction.ShowList -> handleShowList()
+        }
+    }
+
+    private suspend fun searchTools(count: Int, category: ToolCategory?, onlyUnrooted: Boolean) {
+        _isLoading.value = true
+        try {
+            val safeCount = count.coerceIn(1, 100)
+            val tools = withContext(Dispatchers.IO) {
+                aiBrainService.searchTools(safeCount, category, onlyUnrooted)
+            }
+            toolRepository.insertTools(tools)
+            toolRepository.insertMessage(
+                ChatMessage(
+                    content = "Mil gaye ${tools.size} tools. Tools page pe download kar sakte ho.",
+                    isUser = false,
+                    messageType = MessageType.TOOL_LIST,
+                    relatedTools = tools.take(20).map { it.id }
+                )
+            )
+        } catch (e: Exception) {
+            _error.value = e.message
+            toolRepository.insertMessage(
+                ChatMessage(content = "Search failed: ${e.message}", isUser = false, messageType = MessageType.ERROR)
+            )
+        } finally {
+            _isLoading.value = false
+        }
+    }
+
+    private suspend fun addToolByName(name: String) {
+        _isLoading.value = true
+        try {
+            val found = withContext(Dispatchers.IO) { aiBrainService.findToolByName(name) }
+            if (found != null) {
+                toolRepository.insertTool(found)
+                toolRepository.insertMessage(
+                    ChatMessage(
+                        content = "'${found.name}' tool list me add ho gaya. Tools page pe download kar sakte ho.",
+                        isUser = false,
+                        messageType = MessageType.TOOL_LIST,
+                        relatedTools = listOf(found.id)
+                    )
+                )
+            } else {
+                toolRepository.insertMessage(
+                    ChatMessage(content = "'$name' GitHub pe nahi mila.", isUser = false, messageType = MessageType.ERROR)
+                )
+            }
+        } catch (e: Exception) {
+            _error.value = e.message
+            toolRepository.insertMessage(
+                ChatMessage(content = "Add failed: ${e.message}", isUser = false, messageType = MessageType.ERROR)
+            )
+        } finally {
+            _isLoading.value = false
+        }
+    }
+
+    private suspend fun downloadByName(name: String) {
+        val existing = findToolInDb(name)
+        val tool: Tool? = if (existing != null) {
+            existing
+        } else {
+            _isLoading.value = true
+            val found = try {
+                withContext(Dispatchers.IO) { aiBrainService.findToolByName(name) }
+            } catch (e: Exception) {
+                null
+            } finally {
+                _isLoading.value = false
+            }
+            if (found != null) {
+                toolRepository.insertTool(found)
+                found
+            } else null
+        }
+
+        if (tool == null) {
+            toolRepository.insertMessage(
+                ChatMessage(content = "Tool '$name' GitHub pe nahi mila.", isUser = false, messageType = MessageType.ERROR)
+            )
+            return
+        }
+        downloadToolInternal(tool)
+    }
+
+    private suspend fun downloadToolInternal(tool: Tool) {
+        _isLoading.value = true
+        _statusMessage.value = "Downloading ${tool.name} from GitHub..."
+        try {
+            val dest = File(application.filesDir, "tools/${tool.repoName}")
+            val result = ToolDownloader.downloadRepo(tool.repoOwner, tool.repoName, dest)
+            if (result.startsWith("Downloaded")) {
+                val updated = tool.copy(isDownloaded = true, isInstalled = true, installPath = dest.absolutePath)
+                toolRepository.updateTool(updated)
+                _statusMessage.value = "${tool.name} download ho gaya"
+                toolRepository.insertMessage(
+                    ChatMessage(
+                        content = "${tool.name} GitHub se download ho gaya. Downloads page pe Run kar sakte ho.",
+                        isUser = false,
+                        messageType = MessageType.TOOL_INSTALL,
+                        relatedTools = listOf(tool.id)
+                    )
+                )
+            } else {
+                _error.value = result
+                _statusMessage.value = result
+                toolRepository.insertMessage(
+                    ChatMessage(content = "${tool.name} download failed: $result", isUser = false, messageType = MessageType.ERROR)
+                )
+            }
+        } catch (e: Exception) {
+            _error.value = e.message
+            _statusMessage.value = e.message ?: "Download failed"
+            toolRepository.insertMessage(
+                ChatMessage(content = "${tool.name} download failed: ${e.message}", isUser = false, messageType = MessageType.ERROR)
+            )
+        } finally {
+            _isLoading.value = false
+        }
+    }
+
+    private suspend fun runByName(name: String) {
+        val tool = findToolInDb(name)
+        if (tool == null) {
+            toolRepository.insertMessage(
+                ChatMessage(content = "Tool '$name' list me nahi mila. Pehle bolo 'add $name tool'.", isUser = false, messageType = MessageType.ERROR)
+            )
+            return
+        }
+        if (!tool.isDownloaded) {
+            toolRepository.insertMessage(
+                ChatMessage(
+                    content = "${tool.name} abhi download nahi hua. Bolo 'download ${tool.name}' ya Tools page se Download dabao.",
+                    isUser = false,
+                    messageType = MessageType.ERROR
+                )
+            )
+            return
+        }
+        runToolInternal(tool)
+    }
+
+    private suspend fun runToolInternal(tool: Tool) {
+        _isLoading.value = true
+        try {
+            val command = tool.runCommand.ifBlank { tool.repoName }
+            val result = withContext(Dispatchers.IO) {
+                termuxManager.runViaTermux(application, tool.name, command)
+            }
+            _statusMessage.value = "${tool.name}: $result"
+            toolRepository.insertMessage(
+                ChatMessage(
+                    content = "${tool.name} run:\n$result",
+                    isUser = false,
+                    messageType = MessageType.TOOL_RUN,
+                    relatedTools = listOf(tool.id)
+                )
+            )
+        } catch (e: Exception) {
+            _error.value = e.message
+            toolRepository.insertMessage(
+                ChatMessage(content = "${tool.name} run failed: ${e.message}", isUser = false, messageType = MessageType.ERROR)
+            )
+        } finally {
+            _isLoading.value = false
+        }
+    }
+
+    private suspend fun toggleFavoriteByName(name: String) {
+        val tool = findToolInDb(name)
+        if (tool == null) {
+            toolRepository.insertMessage(
+                ChatMessage(content = "Tool '$name' list me nahi hai. Pehle add/search karo.", isUser = false, messageType = MessageType.ERROR)
+            )
+            return
+        }
+        toggleFavorite(tool)
+        val nowFav = !tool.isFavorite
+        toolRepository.insertMessage(
+            ChatMessage(
+                content = if (nowFav) "${tool.name} favorites me add ho gaya." else "${tool.name} favorites se hata diya.",
+                isUser = false
+            )
+        )
+    }
+
+    private suspend fun removeToolByName(name: String) {
+        val tool = findToolInDb(name)
+        if (tool == null) {
+            toolRepository.insertMessage(
+                ChatMessage(content = "Tool '$name' list me nahi mila.", isUser = false, messageType = MessageType.ERROR)
+            )
+        } else {
+            toolRepository.deleteTool(tool.id)
+            toolRepository.insertMessage(
+                ChatMessage(content = "${tool.name} list se remove ho gaya.", isUser = false)
+            )
+        }
+    }
+
+    private suspend fun handleShowList() {
+        val all = _toolList.value
+        val downloaded = _downloadedTools.value
+        val favorites = _favoriteTools.value
+        toolRepository.insertMessage(
+            ChatMessage(
+                content = "Total tools: ${all.size}\nDownloaded: ${downloaded.size}\nFavorites: ${favorites.size}",
+                isUser = false
+            )
+        )
+    }
+
+    private fun findToolInDb(name: String): Tool? {
+        val clean = name.trim()
+        if (clean.isEmpty()) return null
+        val list = _toolList.value
+        return list.firstOrNull { it.name.equals(clean, ignoreCase = true) }
+            ?: list.firstOrNull { it.name.contains(clean, ignoreCase = true) }
+            ?: list.firstOrNull { clean.contains(it.name, ignoreCase = true) }
+    }
+
+    fun addApiKey(provider: ApiProvider, key: String) {
+        settingsRepository.addKey(provider, key)
+    }
+
+    fun removeApiKey(provider: ApiProvider, index: Int) {
+        settingsRepository.removeKey(provider, index)
+    }
+
+    fun selectModel(provider: ApiProvider, model: String) {
+        settingsRepository.setSelectedModel(provider, model)
+    }
+
+    fun addToolFromGitHub(name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch { addToolByName(clean) }
+    }
+
+    fun downloadTool(tool: Tool) {
+        viewModelScope.launch { downloadToolInternal(tool) }
+    }
+
+    fun runTool(tool: Tool) {
+        viewModelScope.launch { runToolInternal(tool) }
+    }
+
+    fun toggleFavorite(tool: Tool) {
+        viewModelScope.launch {
+            val latest = toolRepository.getToolById(tool.id) ?: tool
+            toolRepository.updateTool(latest.copy(isFavorite = !latest.isFavorite))
+        }
+    }
+
+    fun removeTool(tool: Tool) {
+        viewModelScope.launch { toolRepository.deleteTool(tool.id) }
     }
 
     fun clearError() {
@@ -242,7 +594,24 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch {
             toolRepository.clearAllMessages()
             _messages.value = emptyList()
-            addBotMessage("Chat clear ho gaya. Naya sawal pucho!")
+            toolRepository.insertMessage(
+                ChatMessage(content = "Chat clear ho gaya. Naya sawal pucho!", isUser = false)
+            )
         }
+    }
+
+    private sealed class LocalAction {
+        data class Search(
+            val query: String,
+            val count: Int,
+            val category: ToolCategory?,
+            val onlyUnrooted: Boolean
+        ) : LocalAction()
+        data class Add(val name: String) : LocalAction()
+        data class Download(val name: String) : LocalAction()
+        data class Run(val name: String) : LocalAction()
+        data class Favorite(val name: String) : LocalAction()
+        data class Remove(val name: String) : LocalAction()
+        object ShowList : LocalAction()
     }
 }

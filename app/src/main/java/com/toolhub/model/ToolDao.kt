@@ -28,6 +28,18 @@ interface ToolDao {
     @Query("SELECT * FROM tools WHERE isInstalled = 1")
     fun getInstalledTools(): Flow<List<Tool>>
 
+    @Query("SELECT * FROM tools ORDER BY stars DESC")
+    fun getAllTools(): Flow<List<Tool>>
+
+    @Query("SELECT * FROM tools WHERE isDownloaded = 1 ORDER BY name ASC")
+    fun getDownloadedTools(): Flow<List<Tool>>
+
+    @Query("SELECT * FROM tools WHERE isFavorite = 1 ORDER BY name ASC")
+    fun getFavoriteTools(): Flow<List<Tool>>
+
+    @Query("DELETE FROM tools WHERE id = :id")
+    suspend fun deleteToolById(id: String)
+
     @Query("SELECT * FROM tools WHERE name LIKE '%' || :query || '%' OR description LIKE '%' || :query || '%'")
     fun searchTools(query: String): Flow<List<Tool>>
 
