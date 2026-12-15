@@ -1,6 +1,8 @@
 package com.toolhub.ui
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -29,7 +31,6 @@ private val DarkColorScheme = darkColorScheme(
     onError = Color(0xFFF8FAFC),
     outline = Color(0xFF1E293B),
     outlineVariant = Color(0xFF334155),
-    shadow = Color(0xFF000000),
     scrim = Color(0xFF000000),
     inverseSurface = Color(0xFFF8FAFC),
     inverseOnSurface = Color(0xFF0A0E17),
@@ -59,7 +60,6 @@ private val LightColorScheme = lightColorScheme(
     onError = Color(0xFFFFFFFF),
     outline = Color(0xFF7C8A9B),
     outlineVariant = Color(0xFFCBD5E1),
-    shadow = Color(0xFF000000),
     scrim = Color(0xFF000000),
     inverseSurface = Color(0xFF0A0E17),
     inverseOnSurface = Color(0xFFF8FAFC),
@@ -75,19 +75,8 @@ fun ToolHubTheme(
 
     MaterialTheme(
         colorScheme = colorScheme,
-        typography = Typography,
-        shapes = Shapes,
+        typography = Typography(),
+        shapes = Shapes(),
         content = content
     )
-}
-
-object Typography {
-    val fontFamily = androidx.compose.ui.text.font.FontFamily.Default
-}
-
-object Shapes {
-    val small = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
-    val medium = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
-    val large = androidx.compose.foundation.shape.RoundedCornerShape(24.dp)
-    val extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(32.dp)
 }

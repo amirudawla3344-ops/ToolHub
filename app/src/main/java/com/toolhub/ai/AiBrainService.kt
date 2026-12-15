@@ -176,6 +176,7 @@ class AiBrainService @Inject constructor(
                 "topic:git stars:>5",
                 "topic:build stars:>5"
             )
+            ToolCategory.OTHER -> emptyList()
             null -> emptyList()
         }
 
