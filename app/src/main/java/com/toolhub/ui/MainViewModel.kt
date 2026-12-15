@@ -1,6 +1,6 @@
 package com.toolhub.ui
 
-import android.app.Application
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.toolhub.ai.AiBrainService
@@ -23,7 +23,7 @@ class MainViewModel @Inject constructor(
     private val aiBrainService: AiBrainService,
     private val toolRepository: ToolRepository,
     private val termuxManager: TermuxManager,
-    @ApplicationContext private val application: Application
+    @ApplicationContext private val application: Context
 ) : ViewModel() {
 
     private val _tools = MutableStateFlow<List<Tool>>(emptyList())
