@@ -23,5 +23,5 @@
     <string name="copied_to_clipboard">Clipboard pe copy ho gaya</string>
     <string name="termux_not_found">Termux nahi mila. Please Termux install karein.</string>
     <string name="grant_storage_permission">Storage permission dein</string>
-    <string name="welcome_message": "Namaste! Main ToolHub ka AI Brain hoon. Mujhe bolo kya chahiye:\n• \"Show me 300 tools\" - 300 tools dikhaunga\n• \"Only net tools\" - Sirf network tools\n• \"Only unroot tools\" - Sirf bina root ke tools\n• \"Only website tools\" - Website tools\n• Kisi tool ka naam bolo - Uska code dikhaunga"</string>
+    <string name="welcome_message">Namaste! Main ToolHub ka AI Brain hoon. Mujhe bolo kya chahiye:\n• \"Show me 300 tools\" - 300 tools dikhaunga\n• \"Only net tools\" - Sirf network tools\n• \"Only unroot tools\" - Sirf bina root ke tools\n• \"Only website tools\" - Website tools\n• Kisi tool ka naam bolo - Uska code dikhaunga</string>
 </resources>
