@@ -89,8 +89,7 @@ jobs:
         run: |
           pwd
           ls -la
-          ls -la gradlew
-          file gradlew
+          test -f gradlew && echo "gradlew exists" || echo "gradlew NOT found"
           ./gradlew --version
       
       - name: Debug Environment
