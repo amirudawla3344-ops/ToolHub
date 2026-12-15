@@ -12,6 +12,7 @@ import androidx.core.app.NotificationCompat
 import com.toolhub.model.Tool
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.io.File
 

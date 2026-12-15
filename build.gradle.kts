@@ -10,7 +10,6 @@ buildscript {
         classpath("com.android.tools.build:gradle:8.4.0")
         classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version")
         classpath("com.google.dagger:hilt-android-gradle-plugin:$hilt_version")
-        classpath("org.jetbrains.kotlin:kotlin-serialization:$kotlin_version")
     }
 }
 

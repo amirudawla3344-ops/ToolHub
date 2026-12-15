@@ -198,7 +198,7 @@ fun ToolHubScreen(
 
         // Error Snackbar
         error?.let { msg ->
-            ErrorSnackbar3D(message = msg, onDismiss = { viewModel._error.value = null })
+            ErrorSnackbar3D(message = msg, onDismiss = { viewModel.clearError() })
         }
     }
 }

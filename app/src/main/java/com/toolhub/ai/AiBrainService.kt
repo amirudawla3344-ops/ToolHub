@@ -4,7 +4,7 @@ import com.toolhub.model.Tool
 import com.toolhub.model.ToolCategory
 import com.toolhub.network.GitHubApiService
 import dagger.hilt.android.scopes.ViewModelScoped
-import jakarta.inject.Inject
+import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch

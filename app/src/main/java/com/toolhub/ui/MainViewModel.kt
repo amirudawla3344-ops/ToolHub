@@ -12,7 +12,7 @@ import com.toolhub.model.ToolRepository
 import com.toolhub.util.TermuxManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
-import jakarta.inject.Inject
+import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -232,6 +232,10 @@ class MainViewModel @Inject constructor(
     fun closeCodeView() {
         _showCode.value = false
         _codeContent.value = ""
+    }
+
+    fun clearError() {
+        _error.value = null
     }
 
     fun clearChat() {

@@ -1,10 +1,13 @@
 package com.toolhub.model
 
+import android.os.Parcelable
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import kotlinx.parcelize.Parcelize
 import kotlinx.serialization.Serializable
 
 @Serializable
+@Parcelize
 @Entity(tableName = "tools")
 data class Tool(
     @PrimaryKey
@@ -24,7 +27,7 @@ data class Tool(
     val tags: List<String>,
     val isInstalled: Boolean = false,
     val installPath: String = ""
-) {
+) : Parcelable {
     val rootStatus: String
         get() = if (requiresRoot) "Root Wala Hai" else "Unroot Wala Hai"
 
