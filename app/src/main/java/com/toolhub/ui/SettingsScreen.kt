@@ -45,6 +45,9 @@ import com.toolhub.data.AppSettings
 @Composable
 fun SettingsScreen(viewModel: MainViewModel, onClose: () -> Unit) {
     val settings by viewModel.settings.collectAsState()
+    val isLoading by viewModel.isLoading.collectAsState()
+    val statusMessage by viewModel.statusMessage.collectAsState()
+    val error by viewModel.error.collectAsState()
 
     Column(
         Modifier
@@ -70,6 +73,33 @@ fun SettingsScreen(viewModel: MainViewModel, onClose: () -> Unit) {
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            GradientButton(
+                text = if (isLoading) "Testing..." else "Test AI",
+                onClick = { viewModel.testAiConnection() },
+                enabled = !isLoading
+            )
+        }
+
+        if (error != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                error ?: "",
+                color = Color(0xFFFCA5A5),
+                fontSize = 11.sp,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable { viewModel.clearError() }
+            )
+        }
+        if (statusMessage.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                statusMessage,
+                color = NeonCyan,
+                fontSize = 11.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
 
         Column(
@@ -206,6 +236,11 @@ private fun ProviderSection(
             }
         }
 
+        Text(
+            "Agar model list me error aaye to niche exact model id likh ke Use Custom Model dabao.",
+            color = Color(0xFF8CA0BC),
+            fontSize = 10.sp
+        )
         OutlinedTextField(
             value = customModel,
             onValueChange = { customModel = it },

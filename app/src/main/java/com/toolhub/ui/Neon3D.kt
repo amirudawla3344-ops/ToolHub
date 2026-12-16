@@ -24,19 +24,20 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-val NeonCyan = Color(0xFF00D4FF)
-val NeonPurple = Color(0xFFA855F7)
+val NeonCyan = Color(0xFF00FF9C)
+val NeonPurple = Color(0xFF36C5FF)
 val NeonPink = Color(0xFFEC4899)
 val NeonGreen = Color(0xFF4ADE80)
 val DeepBg = Color(0xFF070B14)
-val CardTop = Color(0xFF182338)
-val CardBottom = Color(0xFF0E1525)
+val CardTop = Color(0xFF0F1B2A)
+val CardBottom = Color(0xFF080E18)
 
 fun Modifier.card3d(
     shape: Shape = RoundedCornerShape(20.dp),
@@ -84,6 +85,14 @@ fun GlowHeader(
     modifier: Modifier = Modifier
 ) {
     Column(modifier) {
+        Text(
+            "// NET HUNTER",
+            color = Color(0xFF00FF9C),
+            fontFamily = FontFamily.Monospace,
+            fontSize = 9.sp,
+            letterSpacing = 2.sp
+        )
+        Spacer(Modifier.height(4.dp))
         Text(
             title,
             color = Color.White,

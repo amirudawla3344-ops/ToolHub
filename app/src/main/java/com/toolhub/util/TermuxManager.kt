@@ -3,7 +3,7 @@ package com.toolhub.util
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import androidx.core.content.ContextCompat
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -51,13 +51,14 @@ object TermuxManager {
             putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-c", command))
             putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home")
             setPackage(TERMUX_PACKAGE)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 
-        if (ContextCompat.checkSelfPermission(context, "android.permission.INTERNET") == PackageManager.PERMISSION_GRANTED) {
+        try {
             context.startActivity(intent)
             callback("Command sent to Termux: $command")
-        } else {
-            callback("Permission denied")
+        } catch (e: Exception) {
+            callback("Termux launch failed: ${e.message}")
         }
     }
 
@@ -81,11 +82,12 @@ object TermuxManager {
 
             try {
                 val fullCommand = "pkg update && pkg install -y git && $installCommand"
-                val process = Runtime.getRuntime().exec(arrayOf("sh", "-c", fullCommand))
-                val output = String(process.inputStream.readAllBytes())
-                val error = String(process.errorStream.readAllBytes())
-                process.waitFor()
-                return@withContext if (error.isNotBlank()) error else output
+                val process = ProcessBuilder("sh", "-c", fullCommand)
+                    .redirectErrorStream(true)
+                    .start()
+                val output = process.inputStream.bufferedReader().use { it.readText() }
+                process.waitFor(90, TimeUnit.SECONDS)
+                output.ifBlank { "(no output)" }
             } catch (e: Exception) {
                 "Installation failed: ${e.message}"
             }
@@ -94,16 +96,19 @@ object TermuxManager {
 
     suspend fun runViaTermux(context: Context, toolName: String, runCommand: String): String {
         return withContext(Dispatchers.IO) {
-            if (!isTermuxInstalled(context)) {
-                return@withContext "Termux not installed"
-            }
-
             try {
-                val process = Runtime.getRuntime().exec(arrayOf("sh", "-c", runCommand))
-                val output = String(process.inputStream.readAllBytes())
-                val error = String(process.errorStream.readAllBytes())
-                process.waitFor()
-                return@withContext if (error.isNotBlank()) error else output
+                val process = try {
+                    ProcessBuilder("timeout", "60", "sh", "-c", runCommand)
+                        .redirectErrorStream(true)
+                        .start()
+                } catch (e: Exception) {
+                    ProcessBuilder("sh", "-c", runCommand)
+                        .redirectErrorStream(true)
+                        .start()
+                }
+                val output = process.inputStream.bufferedReader().use { it.readText() }
+                process.waitFor(75, TimeUnit.SECONDS)
+                output.trim().ifBlank { "(no output)" }
             } catch (e: Exception) {
                 "Execution failed: ${e.message}"
             }

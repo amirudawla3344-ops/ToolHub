@@ -8,6 +8,7 @@ import com.toolhub.ai.AiChatService
 import com.toolhub.ai.AiResponse
 import com.toolhub.ai.ApiProvider
 import com.toolhub.ai.ChatTurn
+import com.toolhub.ai.KaliCommands
 import com.toolhub.data.AppSettings
 import com.toolhub.data.SettingsRepository
 import com.toolhub.model.BundledTools
@@ -384,30 +385,47 @@ class MainViewModel @Inject constructor(
 
     private suspend fun addToolByName(name: String) {
         _isLoading.value = true
+        _statusMessage.value = "GitHub bot '$name' search kar raha hai..."
         try {
             val found = withContext(Dispatchers.IO) { aiBrainService.findToolByName(name) }
             if (found != null) {
                 toolRepository.insertTool(found)
+                _statusMessage.value = "${found.name} add ho gaya"
                 toolRepository.insertMessage(
                     ChatMessage(
-                        content = "'${found.name}' tool list me add ho gaya. Tools page pe download kar sakte ho.",
+                        content = "'${found.name}' tool list me add ho gaya. Kaam: ${found.shortDescription}",
                         isUser = false,
                         messageType = MessageType.TOOL_LIST,
                         relatedTools = listOf(found.id)
                     )
                 )
             } else {
+                _statusMessage.value = "'$name' GitHub pe nahi mila"
                 toolRepository.insertMessage(
-                    ChatMessage(content = "'$name' GitHub pe nahi mila.", isUser = false, messageType = MessageType.ERROR)
+                    ChatMessage(content = "Bot ko '$name' naam ka tool GitHub pe nahi mila. Sahi naam ya owner/repo likho.", isUser = false, messageType = MessageType.ERROR)
                 )
             }
         } catch (e: Exception) {
-            _error.value = e.message
+            val msg = githubErrorMessage(e)
+            _error.value = msg
+            _statusMessage.value = msg
             toolRepository.insertMessage(
-                ChatMessage(content = "Add failed: ${e.message}", isUser = false, messageType = MessageType.ERROR)
+                ChatMessage(content = "Add failed: $msg", isUser = false, messageType = MessageType.ERROR)
             )
         } finally {
             _isLoading.value = false
+        }
+    }
+
+    private fun githubErrorMessage(e: Exception): String {
+        val raw = e.message ?: "Unknown error"
+        return when {
+            raw.contains("403") || raw.contains("rate limit", ignoreCase = true) ->
+                "GitHub rate limit ho gaya. 1 minute baad Add dabao, ya owner/repo (jaise BurntSushi/ripgrep) likho."
+            raw.contains("404") -> "GitHub pe ye tool nahi mila."
+            raw.contains("Unable to resolve host", ignoreCase = true) ->
+                "Internet connection check karo."
+            else -> raw
         }
     }
 
@@ -417,9 +435,15 @@ class MainViewModel @Inject constructor(
             existing
         } else {
             _isLoading.value = true
+            _statusMessage.value = "GitHub bot '$name' search kar raha hai..."
             val found = try {
                 withContext(Dispatchers.IO) { aiBrainService.findToolByName(name) }
             } catch (e: Exception) {
+                val msg = githubErrorMessage(e)
+                _error.value = msg
+                toolRepository.insertMessage(
+                    ChatMessage(content = "Download search failed: $msg", isUser = false, messageType = MessageType.ERROR)
+                )
                 null
             } finally {
                 _isLoading.value = false
@@ -431,8 +455,9 @@ class MainViewModel @Inject constructor(
         }
 
         if (tool == null) {
+            _statusMessage.value = "'$name' nahi mila"
             toolRepository.insertMessage(
-                ChatMessage(content = "Tool '$name' GitHub pe nahi mila.", isUser = false, messageType = MessageType.ERROR)
+                ChatMessage(content = "Tool '$name' list me nahi hai aur GitHub pe bhi nahi mila. Pehle sahi naam se Add karo.", isUser = false, messageType = MessageType.ERROR)
             )
             return
         }
@@ -580,8 +605,17 @@ class MainViewModel @Inject constructor(
         if (cmd.isEmpty()) return
         viewModelScope.launch {
             appendTerminalLine("root@nethunter:~# $cmd", TerminalLineKind.COMMAND)
-            if (cmd.equals("clear", ignoreCase = true) || cmd.equals("cls", ignoreCase = true)) {
+            val normalized = cmd.lowercase()
+            if (normalized == "clear" || normalized == "cls") {
                 _terminalLines.value = emptyList()
+                return@launch
+            }
+            if (normalized == "help" || normalized == "kali-help" || normalized == "commands" || normalized == "kali") {
+                showCommandHelp()
+                return@launch
+            }
+            if (normalized.startsWith("whatis ") || normalized.startsWith("kali ")) {
+                showWhatIs(cmd.substringAfter(' ').trim())
                 return@launch
             }
             _terminalRunning.value = true
@@ -590,11 +624,90 @@ class MainViewModel @Inject constructor(
                     termuxManager.runViaTermux(application, "NetHunter", cmd)
                 }
                 appendTerminalLine(result.trim().ifBlank { "(no output)" }, TerminalLineKind.OUTPUT)
+                val token = cmd.split(Regex("\\s+")).firstOrNull()?.substringAfterLast('/') ?: ""
+                if (token.isNotBlank() && commandFailed(result)) {
+                    learnUnknownCommand(token, cmd, result)
+                }
             } catch (e: Exception) {
                 appendTerminalLine("Execution failed: ${e.message}", TerminalLineKind.ERROR)
             } finally {
                 _terminalRunning.value = false
             }
+        }
+    }
+
+    fun terminalNotice(text: String, kind: TerminalLineKind = TerminalLineKind.INFO) {
+        appendTerminalLine(text, kind)
+    }
+
+    private fun showCommandHelp() {
+        val all = KaliCommands.commands
+        appendTerminalLine("NH Kali command DB: ${all.size} commands. 'whatis <cmd>' se detail, KALI CMDS tab se browse karo.", TerminalLineKind.INFO)
+        all.take(32).chunked(6).forEach { chunk ->
+            appendTerminalLine(chunk.joinToString("  ") { it.name }, TerminalLineKind.OUTPUT)
+        }
+        appendTerminalLine("... aur zyada ke liye KALI CMDS tab kholo.", TerminalLineKind.OUTPUT)
+    }
+
+    private fun showWhatIs(query: String) {
+        val clean = query.trim()
+        if (clean.isBlank()) return
+        val known = KaliCommands.find(clean) ?: KaliCommands.search(clean).firstOrNull()
+        val learned = settingsRepository.learnedCommands()[clean.lowercase()]
+        when {
+            known != null -> appendTerminalLine(
+                "${known.name}: ${known.description}  example: ${known.example.ifBlank { known.name }}",
+                TerminalLineKind.INFO
+            )
+            learned != null -> appendTerminalLine("$clean (saved): $learned", TerminalLineKind.INFO)
+            else -> appendTerminalLine("'$clean' DB me nahi mila. KALI CMDS tab me search karo ya NH AI se pucho.", TerminalLineKind.ERROR)
+        }
+    }
+
+    private fun commandFailed(output: String): Boolean {
+        val lower = output.lowercase()
+        return lower.contains("not found") ||
+            lower.contains("inaccessible") ||
+            lower.contains("no such file") ||
+            lower.contains("permission denied") ||
+            lower.contains("unknown command")
+    }
+
+    private suspend fun learnUnknownCommand(token: String, full: String, output: String) {
+        val known = KaliCommands.find(token)
+        if (known != null) {
+            appendTerminalLine("NH DB: ${known.name} - ${known.description} (example: ${known.example.ifBlank { known.name }})", TerminalLineKind.INFO)
+            appendTerminalLine("Ye Kali tool device shell me nahi hai to 'Run in Termux' se chalao.", TerminalLineKind.INFO)
+            return
+        }
+        val learned = settingsRepository.learnedCommands()[token.lowercase()]
+        if (learned != null) {
+            appendTerminalLine("NH DB (saved): $token - $learned", TerminalLineKind.INFO)
+            return
+        }
+        val current = settings.value
+        val provider = current.selectedProvider
+        val model = current.selectedModel
+        val keys = if (provider != null) current.keysFor(provider) else emptyList()
+        if (provider == null || model.isBlank() || keys.isEmpty()) {
+            appendTerminalLine("Unknown command '$token'. AI se sikhane ke liye Settings me API key + model add karo, ya KALI CMDS tab me search karo.", TerminalLineKind.ERROR)
+            return
+        }
+        appendTerminalLine("NH bot '$token' identify kar raha hai...", TerminalLineKind.AI)
+        try {
+            val reply = aiChatService.sendChat(
+                provider = provider,
+                model = model,
+                keys = keys,
+                systemPrompt = "You identify shell commands. Reply in exactly this format: DESC: <one short Hinglish line about what the command does> | KALI: <yes or no>",
+                history = emptyList(),
+                userPrompt = "Command: $full\nOutput: ${output.take(200)}"
+            )
+            val desc = reply.substringAfter("DESC:", reply).substringBefore("|").trim().ifBlank { reply.trim().take(200) }
+            settingsRepository.saveLearnedCommand(token, desc)
+            appendTerminalLine("NH bot learned: $token - $desc", TerminalLineKind.INFO)
+        } catch (e: Exception) {
+            appendTerminalLine("NH bot error: ${e.message}", TerminalLineKind.ERROR)
         }
     }
 
@@ -704,6 +817,37 @@ class MainViewModel @Inject constructor(
             }
         }
         return ""
+    }
+
+    fun testAiConnection() {
+        viewModelScope.launch {
+            val current = settings.value
+            val provider = current.selectedProvider
+            val model = current.selectedModel
+            val keys = if (provider != null) current.keysFor(provider) else emptyList()
+            if (provider == null || model.isBlank() || keys.isEmpty()) {
+                _error.value = "Pehle provider ka API key add karo aur model select karo."
+                return@launch
+            }
+            _isLoading.value = true
+            try {
+                val reply = aiChatService.sendChat(
+                    provider = provider,
+                    model = model,
+                    keys = keys,
+                    systemPrompt = "",
+                    history = emptyList(),
+                    userPrompt = "Reply with exactly: OK"
+                )
+                _error.value = null
+                _statusMessage.value = "AI OK (${provider.label} / $model): ${reply.trim().take(40)}"
+            } catch (e: Exception) {
+                _statusMessage.value = ""
+                _error.value = "${provider.label} / $model failed: ${e.message}"
+            } finally {
+                _isLoading.value = false
+            }
+        }
     }
 
     fun addApiKey(provider: ApiProvider, key: String) {

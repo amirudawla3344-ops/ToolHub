@@ -98,4 +98,24 @@ class SettingsRepository @Inject constructor(
     fun markBundledSeeded() {
         prefs.edit().putBoolean("bundled_seeded_v1", true).apply()
     }
+
+    fun learnedCommands(): Map<String, String> {
+        val raw = prefs.getString("learned_commands", "") ?: ""
+        return raw.lineSequence()
+            .mapNotNull { line ->
+                val idx = line.indexOf('|')
+                if (idx <= 0) null else line.substring(0, idx) to line.substring(idx + 1)
+            }
+            .toMap()
+    }
+
+    fun saveLearnedCommand(name: String, description: String) {
+        val cleanName = name.trim().lowercase()
+        if (cleanName.isEmpty()) return
+        val existing = learnedCommands().toMutableMap()
+        if (existing[cleanName] == description) return
+        existing[cleanName] = description.trim().replace("\n", " ").take(240)
+        val serialized = existing.entries.joinToString("\n") { (key, value) -> "$key|$value" }
+        prefs.edit().putString("learned_commands", serialized).apply()
+    }
 }

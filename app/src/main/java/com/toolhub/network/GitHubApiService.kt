@@ -11,6 +11,13 @@ import retrofit2.http.Query
 
 interface GitHubApiService {
 
+    @GET("repos/{owner}/{repo}")
+    suspend fun getRepository(
+        @Path("owner") owner: String,
+        @Path("repo") repo: String,
+        @Header("Authorization") authHeader: String? = null
+    ): GitHubRepo
+
     @GET("search/repositories")
     suspend fun searchRepositories(
         @Query("q") query: String,

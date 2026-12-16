@@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,7 +80,14 @@ fun AiChatScreen(viewModel: MainViewModel, onOpenSettings: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
-                Text("ToolHub AI", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                Text(
+                    "// NET HUNTER",
+                    color = Color(0xFF00FF9C),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 9.sp,
+                    letterSpacing = 2.sp
+                )
+                Text("TOOLHUB AI", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
                 val modelLabel = if (settings.selectedModel.isBlank()) {
                     "Model select karo (Settings)"
                 } else {
