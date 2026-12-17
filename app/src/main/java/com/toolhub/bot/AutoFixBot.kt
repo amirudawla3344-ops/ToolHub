@@ -461,23 +461,39 @@ command -v g++ >/dev/null 2>&1 || ln -sf "${'$'}(command -v clang++)" "${'$'}PRE
             return@withContext ShellResult(!looksFailed(out), out, "Termux command bheji nahi ja saki — local shell me chala.")
         }
         var res: ShellResult = firstRes
-        if (!res.success || findMissingCommand(res.output) != null) {
-            val missing = findMissingCommand(res.output)
-            if (missing != null) {
-                val pkg = commandPackages[missing.lowercase()] ?: missing.lowercase()
-                note("Bot: missing '$missing' — pkg install $pkg try kar raha hai...")
-                runScriptInTermux(
-                    buildTermuxScript("pkg install -y $pkg", null, false, emptyList()),
-                    150_000L
-                )
-                val retry = runScriptInTermux(script(), 150_000L)
-                if (retry != null) res = retry
-                val still = findMissingCommand(res.output)
-                if (still != null) {
-                    res = res.copy(note = "Missing: '$still'. `pkg install $pkg` fail hua — Termux me manually `pkg install $pkg` karo.")
-                }
+
+        val missing = findMissingCommand(res.output)
+        if (missing != null) {
+            val pkg = commandPackages[missing.lowercase()] ?: missing.lowercase()
+            note("Bot: missing '$missing' — pkg install $pkg try kar raha hai...")
+            runScriptInTermux(
+                buildTermuxScript("pkg install -y $pkg", null, false, emptyList()),
+                150_000L
+            )
+            val retry = runScriptInTermux(script(), 150_000L)
+            if (retry != null) res = retry
+            val still = findMissingCommand(res.output)
+            if (still != null) {
+                res = res.copy(note = "Missing: '$still'. `pkg install $pkg` fail hua — Termux me manually `pkg install $pkg` karo.")
             }
         }
+
+        val module = Regex("No module named ['\"]([\\w\\.]+)['\"]").find(res.output)?.groupValues?.getOrNull(1)
+        if (module != null) {
+            val top = module.substringBefore('.')
+            note("Bot: missing module '$top' — pip install kar raha hai...")
+            runScriptInTermux(
+                buildTermuxScript("pip install $top", null, false, emptyList()),
+                150_000L
+            )
+            val retry = runScriptInTermux(script(), 150_000L)
+            if (retry != null) res = retry
+            val stillModule = Regex("No module named ['\"]([\\w\\.]+)['\"]").find(res.output)?.groupValues?.getOrNull(1)
+            if (stillModule != null) {
+                res = res.copy(note = "Missing module: '$stillModule'. `pip install $top` fail hua — Termux me manually install karo.")
+            }
+        }
+
         res
     }
 
