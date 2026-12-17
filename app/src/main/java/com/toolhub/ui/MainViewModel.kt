@@ -93,6 +93,9 @@ class MainViewModel @Inject constructor(
     private val _terminalRunning = MutableStateFlow(false)
     val terminalRunning = _terminalRunning.asStateFlow()
 
+    private val _openTerminalSignal = MutableStateFlow(0)
+    val openTerminalSignal = _openTerminalSignal.asStateFlow()
+
     private val _suggestedCommand = MutableStateFlow<String?>(null)
     val suggestedCommand = _suggestedCommand.asStateFlow()
 
@@ -590,8 +593,20 @@ class MainViewModel @Inject constructor(
     private suspend fun runToolInternal(tool: Tool) {
         _isLoading.value = true
         _statusMessage.value = "Bot ${tool.name} ko run ke liye tayar kar raha hai..."
+        val dir = autoFixBot.toolDir(tool)
+        val runLine = "cd \"${dir.absolutePath}\" && ${tool.runCommand.ifBlank { tool.repoName }}"
+        appendTerminalLine("root@nethunter:~# $runLine", TerminalLineKind.COMMAND)
+        _openTerminalSignal.value = _openTerminalSignal.value + 1
+        _terminalRunning.value = true
         try {
             val outcome = autoFixBot.runWithRepair(tool)
+            appendTerminalLine(
+                outcome.output.trim().ifBlank { "(no output)" },
+                if (outcome.success) TerminalLineKind.OUTPUT else TerminalLineKind.ERROR
+            )
+            if (outcome.tool.botNote.isNotBlank()) {
+                appendTerminalLine("Bot: ${outcome.tool.botNote}", TerminalLineKind.INFO)
+            }
             _statusMessage.value = if (outcome.success) {
                 "${tool.name}: ${outcome.output.lineSequence().firstOrNull { it.isNotBlank() }?.take(140).orEmpty()}"
             } else {
@@ -614,11 +629,13 @@ class MainViewModel @Inject constructor(
             }
         } catch (e: Exception) {
             _error.value = e.message
+            appendTerminalLine("${tool.name} run failed: ${e.message}", TerminalLineKind.ERROR)
             autoFixBot.reportError("Run ${tool.name}", e)
             toolRepository.insertMessage(
                 ChatMessage(content = "${tool.name} run failed: ${e.message}", isUser = false, messageType = MessageType.ERROR)
             )
         } finally {
+            _terminalRunning.value = false
             _isLoading.value = false
         }
     }

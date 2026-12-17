@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +48,14 @@ fun ToolHubScreen(viewModel: MainViewModel) {
     var selectedTab by remember { mutableStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
     val botStatus by viewModel.botStatus.collectAsState()
+    val openTerminalSignal by viewModel.openTerminalSignal.collectAsState()
+
+    LaunchedEffect(openTerminalSignal) {
+        if (openTerminalSignal > 0) {
+            showSettings = false
+            selectedTab = 4
+        }
+    }
 
     Box(
         Modifier
