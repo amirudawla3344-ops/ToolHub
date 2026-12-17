@@ -5,10 +5,12 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [Tool::class, ChatMessage::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -21,13 +23,24 @@ abstract class ToolHubDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: ToolHubDatabase? = null
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tools ADD COLUMN whatItDoes TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE tools ADD COLUMN isReady INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE tools ADD COLUMN botNote TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getDatabase(context: Context): ToolHubDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
                     context.applicationContext,
                     ToolHubDatabase::class.java,
                     "toolhub_database"
-                ).fallbackToDestructiveMigration().build()
+                )
+                    .addMigrations(MIGRATION_2_3)
+                    .fallbackToDestructiveMigration()
+                    .build()
                 INSTANCE = instance
                 instance
             }

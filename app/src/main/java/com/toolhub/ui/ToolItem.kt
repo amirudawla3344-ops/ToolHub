@@ -40,7 +40,9 @@ fun ToolItem(
     onToggleFavorite: () -> Unit,
     actionEnabled: Boolean = true,
     secondaryLabel: String? = null,
-    onSecondary: (() -> Unit)? = null
+    onSecondary: (() -> Unit)? = null,
+    onRun: (() -> Unit)? = null,
+    runEnabled: Boolean = true
 ) {
     Column(
         Modifier
@@ -100,6 +102,24 @@ fun ToolItem(
                 overflow = TextOverflow.Ellipsis
             )
         }
+        if (tool.whatItDoes.isNotBlank()) {
+            Text(
+                "Ye tool ye kaam karta hai: ${tool.whatItDoes}",
+                color = NeonCyan,
+                fontSize = 11.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (tool.botNote.isNotBlank()) {
+            Text(
+                "Bot: ${tool.botNote}",
+                color = if (tool.isReady) Color(0xFFA7F3D0) else Color(0xFFFDE68A),
+                fontSize = 10.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -126,6 +146,16 @@ fun ToolItem(
                     Text("Downloaded", color = NeonCyan, fontSize = 10.sp)
                 }
             }
+            if (tool.isReady) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF064E3B))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text("Ready", color = Color(0xFFA7F3D0), fontSize = 10.sp)
+                }
+            }
         }
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -136,6 +166,13 @@ fun ToolItem(
                 onClick = onAction,
                 enabled = actionEnabled
             )
+            if (tool.isDownloaded && onRun != null) {
+                GradientButton(
+                    text = "Run",
+                    onClick = onRun,
+                    enabled = runEnabled
+                )
+            }
             if (secondaryLabel != null && onSecondary != null) {
                 val shape = RoundedCornerShape(14.dp)
                 Box(

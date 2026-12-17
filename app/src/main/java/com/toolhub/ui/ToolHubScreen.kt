@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +46,7 @@ import androidx.compose.ui.unit.sp
 fun ToolHubScreen(viewModel: MainViewModel) {
     var selectedTab by remember { mutableStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
+    val botStatus by viewModel.botStatus.collectAsState()
 
     Box(
         Modifier
@@ -101,6 +103,7 @@ fun ToolHubScreen(viewModel: MainViewModel) {
                     .fillMaxSize()
                     .statusBarsPadding()
             ) {
+                BotStatusBar(botStatus)
                 Box(
                     Modifier
                         .weight(1f)
@@ -208,5 +211,36 @@ private fun BottomNav(selectedTab: Int, onSelect: (Int) -> Unit) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun BotStatusBar(status: String) {
+    if (status.isBlank()) return
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF0B1A14))
+            .border(1.dp, Color(0xFF14532D), RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF22C55E))
+        )
+        Text(
+            "BOT: $status",
+            color = Color(0xFFA7F3D0),
+            fontSize = 10.sp,
+            maxLines = 1,
+            fontWeight = FontWeight.SemiBold,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+        )
     }
 }

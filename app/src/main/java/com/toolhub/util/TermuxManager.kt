@@ -41,6 +41,16 @@ object TermuxManager {
     }
 
     fun executeInTermux(context: Context, command: String, callback: (String) -> Unit) {
+        runCommandInTermux(context, command, background = false, callback = callback)
+    }
+
+    fun runCommandInTermux(
+        context: Context,
+        command: String,
+        workdir: String = "/data/data/com.termux/files/home",
+        background: Boolean = true,
+        callback: (String) -> Unit = {}
+    ) {
         if (!isTermuxInstalled(context)) {
             callback("Termux not installed")
             return
@@ -49,7 +59,8 @@ object TermuxManager {
         val intent = Intent("com.termux.RUN_COMMAND").apply {
             putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash")
             putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-c", command))
-            putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home")
+            putExtra("com.termux.RUN_COMMAND_WORKDIR", workdir)
+            putExtra("com.termux.RUN_COMMAND_BACKGROUND", background)
             setPackage(TERMUX_PACKAGE)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }

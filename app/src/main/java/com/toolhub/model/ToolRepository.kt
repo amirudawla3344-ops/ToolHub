@@ -49,6 +49,10 @@ class ToolRepository @Inject constructor(
         return toolDao.getToolById(id)
     }
 
+    suspend fun getDownloadedToolsList(): List<Tool> {
+        return toolDao.getDownloadedToolsList()
+    }
+
     suspend fun clearAllTools() {
         toolDao.clearAllTools()
     }

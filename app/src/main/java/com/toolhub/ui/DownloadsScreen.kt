@@ -28,6 +28,7 @@ fun DownloadsScreen(viewModel: MainViewModel) {
     val downloaded by viewModel.downloadedTools.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val statusMessage by viewModel.statusMessage.collectAsState()
+    val botStatus by viewModel.botStatus.collectAsState()
     var query by remember { mutableStateOf("") }
 
     val filtered = remember(downloaded, query) {
@@ -72,6 +73,11 @@ fun DownloadsScreen(viewModel: MainViewModel) {
         if (statusMessage.isNotBlank()) {
             Spacer(Modifier.height(8.dp))
             Text(statusMessage, color = NeonCyan, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+
+        if (botStatus.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(botStatus, color = Color(0xFFA7F3D0), fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
 
         Spacer(Modifier.height(10.dp))

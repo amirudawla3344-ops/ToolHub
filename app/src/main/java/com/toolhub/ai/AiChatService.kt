@@ -4,7 +4,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import dagger.hilt.android.scopes.ViewModelScoped
+import javax.inject.Singleton
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
@@ -16,7 +16,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 
 data class ChatTurn(val role: String, val content: String)
 
-@ViewModelScoped
+@Singleton
 class AiChatService @Inject constructor() {
 
     private val client = OkHttpClient.Builder()

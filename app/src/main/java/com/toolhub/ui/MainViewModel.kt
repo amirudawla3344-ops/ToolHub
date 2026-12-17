@@ -9,6 +9,8 @@ import com.toolhub.ai.AiResponse
 import com.toolhub.ai.ApiProvider
 import com.toolhub.ai.ChatTurn
 import com.toolhub.ai.KaliCommands
+import com.toolhub.bot.AutoFixBot
+import com.toolhub.bot.LookupOutcome
 import com.toolhub.data.AppSettings
 import com.toolhub.data.SettingsRepository
 import com.toolhub.model.BundledTools
@@ -32,6 +34,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+sealed class AddToolState {
+    object Idle : AddToolState()
+    object Checking : AddToolState()
+    data class Found(val name: String) : AddToolState()
+    data class NotFound(val message: String) : AddToolState()
+    data class Failed(val message: String) : AddToolState()
+}
+
 @HiltViewModel
 class MainViewModel @Inject constructor(
     private val aiBrainService: AiBrainService,
@@ -39,8 +49,18 @@ class MainViewModel @Inject constructor(
     private val toolRepository: ToolRepository,
     private val settingsRepository: SettingsRepository,
     private val termuxManager: TermuxManager,
+    private val autoFixBot: AutoFixBot,
     @ApplicationContext private val application: Context
 ) : ViewModel() {
+
+    val botStatus: StateFlow<String> = autoFixBot.status
+
+    private val _addToolState = MutableStateFlow<AddToolState>(AddToolState.Idle)
+    val addToolState = _addToolState.asStateFlow()
+
+    fun resetAddToolState() {
+        _addToolState.value = AddToolState.Idle
+    }
 
     private val _toolList = MutableStateFlow<List<Tool>>(emptyList())
     val toolList = _toolList.asStateFlow()
@@ -92,6 +112,7 @@ class MainViewModel @Inject constructor(
     init {
         observeData()
         seedBundledTools()
+        autoFixBot.start()
     }
 
     private fun seedBundledTools() {
@@ -158,6 +179,7 @@ class MainViewModel @Inject constructor(
                 handleAiReply(reply)
             } catch (e: Exception) {
                 _error.value = e.message
+                autoFixBot.reportError("AI chat", e)
                 toolRepository.insertMessage(
                     ChatMessage(
                         content = "AI error: ${e.message}",
@@ -384,31 +406,62 @@ class MainViewModel @Inject constructor(
     }
 
     private suspend fun addToolByName(name: String) {
+        addToolManual(name, "", "")
+    }
+
+    private suspend fun addToolManual(rawName: String, description: String, whatItDoes: String) {
+        val name = rawName.trim()
+        if (name.isEmpty()) return
         _isLoading.value = true
-        _statusMessage.value = "GitHub bot '$name' search kar raha hai..."
+        _error.value = null
+        _addToolState.value = AddToolState.Checking
+        _statusMessage.value = "Bot GitHub pe '$name' check kar raha hai..."
         try {
-            val found = withContext(Dispatchers.IO) { aiBrainService.findToolByName(name) }
-            if (found != null) {
-                toolRepository.insertTool(found)
-                _statusMessage.value = "${found.name} add ho gaya"
-                toolRepository.insertMessage(
-                    ChatMessage(
-                        content = "'${found.name}' tool list me add ho gaya. Kaam: ${found.shortDescription}",
-                        isUser = false,
-                        messageType = MessageType.TOOL_LIST,
-                        relatedTools = listOf(found.id)
+            when (val outcome = autoFixBot.lookupTool(name)) {
+                is LookupOutcome.Found -> {
+                    val found = outcome.tool
+                    val finalDescription = description.trim().ifBlank { found.description }
+                    val finalPurpose = whatItDoes.trim()
+                    val tool = found.copy(
+                        description = finalDescription,
+                        whatItDoes = finalPurpose
                     )
-                )
-            } else {
-                _statusMessage.value = "'$name' GitHub pe nahi mila"
-                toolRepository.insertMessage(
-                    ChatMessage(content = "Bot ko '$name' naam ka tool GitHub pe nahi mila. Sahi naam ya owner/repo likho.", isUser = false, messageType = MessageType.ERROR)
-                )
+                    toolRepository.insertTool(tool)
+                    _statusMessage.value = "${tool.name} list me add ho gaya — ab Download dabao"
+                    _addToolState.value = AddToolState.Found(tool.name)
+                    toolRepository.insertMessage(
+                        ChatMessage(
+                            content = "'${tool.name}' tool list me add ho gaya. Ab Download dabao. Kaam: ${tool.whatItDoes.ifBlank { tool.shortDescription }}",
+                            isUser = false,
+                            messageType = MessageType.TOOL_LIST,
+                            relatedTools = listOf(tool.id)
+                        )
+                    )
+                }
+                is LookupOutcome.NotFound -> {
+                    _error.value = outcome.message
+                    _statusMessage.value = outcome.message
+                    _addToolState.value = AddToolState.NotFound(outcome.message)
+                    toolRepository.insertMessage(
+                        ChatMessage(content = "Bot: ${outcome.message}", isUser = false, messageType = MessageType.ERROR)
+                    )
+                }
+                is LookupOutcome.Failed -> {
+                    _error.value = outcome.message
+                    _statusMessage.value = outcome.message
+                    _addToolState.value = AddToolState.Failed(outcome.message)
+                    autoFixBot.reportError("Add tool", outcome.message)
+                    toolRepository.insertMessage(
+                        ChatMessage(content = "Bot: ${outcome.message}", isUser = false, messageType = MessageType.ERROR)
+                    )
+                }
             }
         } catch (e: Exception) {
             val msg = githubErrorMessage(e)
             _error.value = msg
             _statusMessage.value = msg
+            _addToolState.value = AddToolState.Failed(msg)
+            autoFixBot.reportError("Add tool", e)
             toolRepository.insertMessage(
                 ChatMessage(content = "Add failed: $msg", isUser = false, messageType = MessageType.ERROR)
             )
@@ -435,16 +488,21 @@ class MainViewModel @Inject constructor(
             existing
         } else {
             _isLoading.value = true
-            _statusMessage.value = "GitHub bot '$name' search kar raha hai..."
+            _statusMessage.value = "Bot GitHub pe '$name' check kar raha hai..."
             val found = try {
-                withContext(Dispatchers.IO) { aiBrainService.findToolByName(name) }
-            } catch (e: Exception) {
-                val msg = githubErrorMessage(e)
-                _error.value = msg
-                toolRepository.insertMessage(
-                    ChatMessage(content = "Download search failed: $msg", isUser = false, messageType = MessageType.ERROR)
-                )
-                null
+                when (val outcome = autoFixBot.lookupTool(name)) {
+                    is LookupOutcome.Found -> outcome.tool
+                    is LookupOutcome.NotFound -> {
+                        _error.value = "Ye tool mojood nahi hai"
+                        _statusMessage.value = outcome.message
+                        null
+                    }
+                    is LookupOutcome.Failed -> {
+                        _error.value = outcome.message
+                        _statusMessage.value = outcome.message
+                        null
+                    }
+                }
             } finally {
                 _isLoading.value = false
             }
@@ -468,15 +526,21 @@ class MainViewModel @Inject constructor(
         _isLoading.value = true
         _statusMessage.value = "Downloading ${tool.name} from GitHub..."
         try {
-            val dest = File(application.filesDir, "tools/${tool.repoName}")
+            val dest = autoFixBot.toolDir(tool)
             val result = ToolDownloader.downloadRepo(tool.repoOwner, tool.repoName, dest)
             if (result.startsWith("Downloaded")) {
-                val updated = tool.copy(isDownloaded = true, isInstalled = true, installPath = dest.absolutePath)
-                toolRepository.updateTool(updated)
-                _statusMessage.value = "${tool.name} download ho gaya"
+                val downloaded = tool.copy(isDownloaded = true, isInstalled = true, installPath = dest.absolutePath)
+                toolRepository.updateTool(downloaded)
+                _statusMessage.value = "${tool.name} download ho gaya — bot missing cheezein complete kar raha hai..."
+                val readyTool = autoFixBot.scanAndRepair(downloaded, allowInstall = true)
+                _statusMessage.value = if (readyTool.isReady) {
+                    "${tool.name} ready hai — Run dabao"
+                } else {
+                    "${tool.name} download ho gaya; bot note: ${readyTool.botNote}"
+                }
                 toolRepository.insertMessage(
                     ChatMessage(
-                        content = "${tool.name} GitHub se download ho gaya. Downloads page pe Run kar sakte ho.",
+                        content = "${tool.name} GitHub se download ho gaya. Bot: ${readyTool.botNote}",
                         isUser = false,
                         messageType = MessageType.TOOL_INSTALL,
                         relatedTools = listOf(tool.id)
@@ -485,6 +549,7 @@ class MainViewModel @Inject constructor(
             } else {
                 _error.value = result
                 _statusMessage.value = result
+                autoFixBot.reportError("Download ${tool.name}", result)
                 toolRepository.insertMessage(
                     ChatMessage(content = "${tool.name} download failed: $result", isUser = false, messageType = MessageType.ERROR)
                 )
@@ -492,6 +557,7 @@ class MainViewModel @Inject constructor(
         } catch (e: Exception) {
             _error.value = e.message
             _statusMessage.value = e.message ?: "Download failed"
+            autoFixBot.reportError("Download ${tool.name}", e)
             toolRepository.insertMessage(
                 ChatMessage(content = "${tool.name} download failed: ${e.message}", isUser = false, messageType = MessageType.ERROR)
             )
@@ -523,22 +589,32 @@ class MainViewModel @Inject constructor(
 
     private suspend fun runToolInternal(tool: Tool) {
         _isLoading.value = true
+        _statusMessage.value = "Bot ${tool.name} ko run ke liye tayar kar raha hai..."
         try {
-            val command = tool.runCommand.ifBlank { tool.repoName }
-            val result = withContext(Dispatchers.IO) {
-                termuxManager.runViaTermux(application, tool.name, command)
+            val outcome = autoFixBot.runWithRepair(tool)
+            _statusMessage.value = if (outcome.success) {
+                "${tool.name}: ${outcome.output.lineSequence().firstOrNull { it.isNotBlank() }?.take(140).orEmpty()}"
+            } else {
+                "${tool.name} run issue — Bot: ${outcome.tool.botNote}"
             }
-            _statusMessage.value = "${tool.name}: $result"
             toolRepository.insertMessage(
                 ChatMessage(
-                    content = "${tool.name} run:\n$result",
+                    content = if (outcome.success) {
+                        "${tool.name} run:\n${outcome.output}\n\nBot: ${outcome.tool.botNote}"
+                    } else {
+                        "${tool.name} run failed.\n${outcome.output}\n\nBot ne fix try kiya: ${outcome.tool.botNote}"
+                    },
                     isUser = false,
-                    messageType = MessageType.TOOL_RUN,
+                    messageType = if (outcome.success) MessageType.TOOL_RUN else MessageType.ERROR,
                     relatedTools = listOf(tool.id)
                 )
             )
+            if (!outcome.success) {
+                _error.value = outcome.tool.botNote.ifBlank { "Tool run nahi hua" }
+            }
         } catch (e: Exception) {
             _error.value = e.message
+            autoFixBot.reportError("Run ${tool.name}", e)
             toolRepository.insertMessage(
                 ChatMessage(content = "${tool.name} run failed: ${e.message}", isUser = false, messageType = MessageType.ERROR)
             )
@@ -866,6 +942,12 @@ class MainViewModel @Inject constructor(
         val clean = name.trim()
         if (clean.isEmpty()) return
         viewModelScope.launch { addToolByName(clean) }
+    }
+
+    fun addCustomTool(name: String, description: String, whatItDoes: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch { addToolManual(clean, description, whatItDoes) }
     }
 
     fun downloadTool(tool: Tool) {

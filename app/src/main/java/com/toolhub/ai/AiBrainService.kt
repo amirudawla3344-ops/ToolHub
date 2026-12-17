@@ -3,14 +3,14 @@ package com.toolhub.ai
 import com.toolhub.model.Tool
 import com.toolhub.model.ToolCategory
 import com.toolhub.network.GitHubApiService
-import dagger.hilt.android.scopes.ViewModelScoped
+import javax.inject.Singleton
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-@ViewModelScoped
+@Singleton
 class AiBrainService @Inject constructor(
     private val gitHubApiService: GitHubApiService
 ) {

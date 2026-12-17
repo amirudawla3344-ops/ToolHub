@@ -49,6 +49,9 @@ interface ToolDao {
     @Query("SELECT * FROM tools WHERE id = :id")
     suspend fun getToolById(id: String): Tool?
 
+    @Query("SELECT * FROM tools WHERE isDownloaded = 1")
+    suspend fun getDownloadedToolsList(): List<Tool>
+
     @Query("DELETE FROM tools")
     suspend fun clearAllTools()
 }

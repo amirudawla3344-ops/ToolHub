@@ -28,7 +28,10 @@ data class Tool(
     val isInstalled: Boolean = false,
     val installPath: String = "",
     val isDownloaded: Boolean = false,
-    val isFavorite: Boolean = false
+    val isFavorite: Boolean = false,
+    val whatItDoes: String = "",
+    val isReady: Boolean = false,
+    val botNote: String = ""
 ) : Parcelable {
     val rootStatus: String
         get() = if (requiresRoot) "Root Wala Hai" else "Unroot Wala Hai"
