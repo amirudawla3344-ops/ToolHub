@@ -714,12 +714,18 @@ class MainViewModel @Inject constructor(
             _terminalRunning.value = true
             try {
                 val result = withContext(Dispatchers.IO) {
-                    termuxManager.runViaTermux(application, "NetHunter", cmd)
+                    autoFixBot.runShellInTermux(cmd)
                 }
-                appendTerminalLine(result.trim().ifBlank { "(no output)" }, TerminalLineKind.OUTPUT)
+                appendTerminalLine(
+                    result.output.trim().ifBlank { "(no output)" },
+                    if (result.success) TerminalLineKind.OUTPUT else TerminalLineKind.ERROR
+                )
+                if (result.note.isNotBlank()) {
+                    appendTerminalLine("Bot: ${result.note}", TerminalLineKind.INFO)
+                }
                 val token = cmd.split(Regex("\\s+")).firstOrNull()?.substringAfterLast('/') ?: ""
-                if (token.isNotBlank() && commandFailed(result)) {
-                    learnUnknownCommand(token, cmd, result)
+                if (token.isNotBlank() && commandFailed(result.output)) {
+                    learnUnknownCommand(token, cmd, result.output)
                 }
             } catch (e: Exception) {
                 appendTerminalLine("Execution failed: ${e.message}", TerminalLineKind.ERROR)

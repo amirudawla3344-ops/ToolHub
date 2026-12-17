@@ -37,6 +37,12 @@ data class RunOutcome(
     val tool: Tool
 )
 
+data class ShellResult(
+    val success: Boolean,
+    val output: String,
+    val note: String = ""
+)
+
 @Singleton
 class AutoFixBot @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -46,6 +52,51 @@ class AutoFixBot @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val termuxManager: TermuxManager
 ) {
+
+    companion object {
+        private const val TERMUX_HOME = "/data/data/com.termux/files/home"
+
+        private val commandPackages = mapOf(
+            "curl" to "curl",
+            "wget" to "wget",
+            "git" to "git",
+            "perl" to "perl",
+            "python" to "python",
+            "python3" to "python",
+            "pip" to "python",
+            "pip3" to "python",
+            "bash" to "bash",
+            "sh" to "bash",
+            "unzip" to "unzip",
+            "zip" to "zip",
+            "tar" to "tar",
+            "make" to "make",
+            "cmake" to "cmake",
+            "cc" to "clang",
+            "gcc" to "clang",
+            "clang" to "clang",
+            "g++" to "clang",
+            "clang++" to "clang",
+            "openssl" to "openssl",
+            "nmap" to "nmap",
+            "ruby" to "ruby",
+            "gem" to "ruby",
+            "node" to "nodejs",
+            "npm" to "nodejs",
+            "npx" to "nodejs",
+            "php" to "php",
+            "go" to "golang",
+            "rustc" to "rust",
+            "cargo" to "rust",
+            "java" to "openjdk-17",
+            "ssh" to "openssh",
+            "scp" to "openssh",
+            "sqlite3" to "sqlite",
+            "jq" to "jq",
+            "vim" to "vim",
+            "nano" to "nano"
+        )
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -84,7 +135,7 @@ class AutoFixBot @Inject constructor(
             val toolsDir = File(context.filesDir, "tools")
             if (!toolsDir.exists()) toolsDir.mkdirs()
             if (TermuxManager.isTermuxInstalled(context)) {
-                note("Bot active — Termux mil gaya, tools Termux me run honge")
+                note("Bot active — Termux mil gaya, unrooted tools Termux me chalenge")
             } else {
                 note("Bot active — Termux nahi mila, local mode me chal raha hai")
             }
@@ -186,13 +237,19 @@ class AutoFixBot @Inject constructor(
         val ready = runCmd.isNotBlank() && (localRunnable || termuxAvailable)
         if (!localRunnable && !termuxAvailable) notes += "Na local command mila na Termux"
 
-        if (allowInstall && termuxAvailable && prepare.isNotEmpty()) {
+        if (allowInstall && termuxAvailable) {
             val shared = syncToShared(tool, dir)
             if (shared != null) {
-                note("Bot: ${tool.name} ki missing cheezein Termux me install kar raha hai...")
-                val prepCmd = "cd \"${shared.absolutePath}\" && ${prepare.joinToString(" && ")}"
-                termuxManager.runCommandInTermux(context, prepCmd, shared.absolutePath, background = true)
-                notes += "Missing deps Termux me install bheje"
+                val prepCmd = if (prepare.isEmpty()) "true" else prepare.joinToString(" ; ")
+                val script = buildTermuxScript(
+                    command = prepCmd,
+                    workdir = shared.absolutePath,
+                    installBaseDeps = true,
+                    extraCommands = prepare.mapNotNull { firstToken(it).takeIf { c -> c.isNotBlank() } }
+                )
+                note("Bot: ${tool.name} ke liye missing packages Termux me install kar raha hai...")
+                sendScriptInTermux(script)
+                notes += "Bot ne Termux me missing packages/deps install bheje"
             }
         }
 
@@ -224,7 +281,7 @@ class AutoFixBot @Inject constructor(
     }
 
     // ---------------------------------------------------------------------
-    // Shared storage so Termux can access the downloaded tool
+    // Shared storage so Termux (unrooted) can access the downloaded tool
     // ---------------------------------------------------------------------
 
     private fun externalRoot(): File? {
@@ -262,7 +319,170 @@ class AutoFixBot @Inject constructor(
     }
 
     // ---------------------------------------------------------------------
-    // Run + auto repair
+    // Termux script helpers (unrooted, auto dependency install)
+    // ---------------------------------------------------------------------
+
+    private fun baseDepsScript(): String {
+        val cmds = listOf("curl", "perl", "clang", "python", "git", "wget", "bash", "unzip", "tar", "make", "openssl", "nmap")
+        val check = cmds.joinToString(" && \\\n") { "command -v $it >/dev/null 2>&1" }
+        return """
+$check || { echo "[bot] Missing base packages — installing..."; pkg update -y || true; pkg install -y curl perl clang python git wget bash unzip tar make openssl nmap || true; }
+command -v python3 >/dev/null 2>&1 || ln -sf "${'$'}(command -v python)" "${'$'}PREFIX/bin/python3" 2>/dev/null || true
+command -v cc >/dev/null 2>&1 || ln -sf "${'$'}(command -v clang)" "${'$'}PREFIX/bin/cc" 2>/dev/null || true
+command -v gcc >/dev/null 2>&1 || ln -sf "${'$'}(command -v clang)" "${'$'}PREFIX/bin/gcc" 2>/dev/null || true
+command -v g++ >/dev/null 2>&1 || ln -sf "${'$'}(command -v clang++)" "${'$'}PREFIX/bin/g++" 2>/dev/null || true
+""".trimIndent()
+    }
+
+    private fun commandPackagesScript(commands: List<String>): String {
+        val mapped = commands
+            .map { it.trim().lowercase().substringAfterLast('/') }
+            .filter { it.matches(Regex("[a-z0-9._+-]+")) }
+            .distinct()
+            .map { cmd -> cmd to (commandPackages[cmd] ?: cmd) }
+        if (mapped.isEmpty()) return ""
+        return mapped.joinToString("\n") { (cmd, pkg) ->
+            "command -v $cmd >/dev/null 2>&1 || { echo \"[bot] Installing $pkg...\"; pkg install -y $pkg || true; }"
+        }
+    }
+
+    private fun buildTermuxScript(
+        command: String,
+        workdir: String?,
+        installBaseDeps: Boolean,
+        extraCommands: List<String>,
+        prepare: List<String> = emptyList()
+    ): String {
+        val sb = StringBuilder()
+        sb.appendLine("export PREFIX=\"\${PREFIX:-/data/data/com.termux/files/usr}\"")
+        sb.appendLine("export PATH=\"\$PREFIX/bin:\$PATH\"")
+        sb.appendLine("export HOME=\"\${HOME:-/data/data/com.termux/files/home}\"")
+        sb.appendLine("sudo() { \"\$@\"; }")
+        sb.appendLine("su() { if [ \"\${1:-}\" = \"-c\" ]; then shift; sh -c \"\$*\"; else \"\$@\"; fi; }")
+        if (!workdir.isNullOrBlank()) {
+            sb.appendLine("cd \"$workdir\" 2>/dev/null || cd \"\$HOME\"")
+        }
+        if (installBaseDeps) sb.appendLine(baseDepsScript())
+        val extra = commandPackagesScript(extraCommands)
+        if (extra.isNotBlank()) sb.appendLine(extra)
+        prepare.forEach { sb.appendLine("$it || true") }
+        sb.appendLine(command)
+        sb.appendLine("echo \"__TOOLHUB_EXIT__\$?\"")
+        return sb.toString()
+    }
+
+    private fun runScriptInTermux(
+        scriptBody: String,
+        timeoutMs: Long,
+        logName: String = ".toolhub_run.log"
+    ): ShellResult? {
+        val root = externalRoot() ?: return null
+        val log = File(root, logName)
+        runCatching { if (log.exists()) log.delete() }
+        val wrapped = "{\n$scriptBody\n} > \"${log.absolutePath}\" 2>&1"
+        var sent = false
+        termuxManager.runCommandInTermux(context, wrapped, TERMUX_HOME, background = true) { msg ->
+            sent = msg.startsWith("Command sent")
+        }
+        if (!sent) return null
+        val raw = waitForLog(log, timeoutMs)
+        if (raw.isNullOrBlank()) {
+            return ShellResult(false, "", "Termux se output nahi aaya. Termux me storage permission do: termux-setup-storage")
+        }
+        val exit = parseExit(raw)
+        val clean = stripMarker(raw)
+        val ok = exit == null || exit == 0
+        val noteText = if (exit == null) "Command abhi chal raha hai (timeout tak finish nahi hua)." else ""
+        return ShellResult(ok, clean, noteText)
+    }
+
+    private fun sendScriptInTermux(scriptBody: String, logName: String = ".toolhub_deps.log") {
+        val root = externalRoot() ?: return
+        val log = File(root, logName)
+        val wrapped = "{\n$scriptBody\n} > \"${log.absolutePath}\" 2>&1"
+        termuxManager.runCommandInTermux(context, wrapped, TERMUX_HOME, background = true)
+    }
+
+    private fun sanitizeUnrooted(raw: String): String {
+        var c = raw.trim()
+        c = c.replace(Regex("(^|[;&|]\\s*)sudo\\s+"), "\$1")
+        return c.trim()
+    }
+
+    private fun firstToken(cmd: String): String {
+        return cmd.trim()
+            .split(Regex("\\s+"))
+            .firstOrNull()
+            ?.trim('"', '\'', '$')
+            ?.substringAfterLast('/')
+            ?.lowercase()
+            ?: ""
+    }
+
+    private fun findMissingCommand(output: String): String? {
+        val m = Regex("([\\w.+-]+):\\s*(command\\s+)?not found").find(output)
+        return m?.groupValues?.getOrNull(1)?.substringAfterLast('/')
+    }
+
+    // ---------------------------------------------------------------------
+    // NH terminal shell (real Termux, unrooted, auto-install missing)
+    // ---------------------------------------------------------------------
+
+    suspend fun runShellInTermux(rawCommand: String, workdir: String? = null): ShellResult = withContext(Dispatchers.IO) {
+        val cmd = sanitizeUnrooted(rawCommand)
+        if (cmd.isBlank()) return@withContext ShellResult(false, "")
+        if (!TermuxManager.isTermuxInstalled(context)) {
+            val out = termuxManager.runViaTermux(context, "NetHunter", cmd)
+            return@withContext ShellResult(
+                !looksFailed(out),
+                out,
+                "Termux installed nahi hai — local shell me chala. Missing tools ke liye Termux (F-Droid) install karo."
+            )
+        }
+        if (externalRoot() == null) {
+            val out = termuxManager.runViaTermux(context, "NetHunter", cmd)
+            return@withContext ShellResult(
+                !looksFailed(out),
+                out,
+                "Storage permission nahi mili — Termux use nahi hua. App ko 'All files access' do."
+            )
+        }
+        val first = firstToken(cmd)
+        val extra = if (first.isNotBlank()) listOf(first) else emptyList()
+        fun script() = buildTermuxScript(
+            command = cmd,
+            workdir = workdir,
+            installBaseDeps = first != "pkg",
+            extraCommands = if (first == "pkg") emptyList() else extra
+        )
+        val firstRes = runScriptInTermux(script(), 150_000L)
+        if (firstRes == null) {
+            val out = termuxManager.runViaTermux(context, "NetHunter", cmd)
+            return@withContext ShellResult(!looksFailed(out), out, "Termux command bheji nahi ja saki — local shell me chala.")
+        }
+        var res: ShellResult = firstRes
+        if (!res.success || findMissingCommand(res.output) != null) {
+            val missing = findMissingCommand(res.output)
+            if (missing != null) {
+                val pkg = commandPackages[missing.lowercase()] ?: missing.lowercase()
+                note("Bot: missing '$missing' — pkg install $pkg try kar raha hai...")
+                runScriptInTermux(
+                    buildTermuxScript("pkg install -y $pkg", null, false, emptyList()),
+                    150_000L
+                )
+                val retry = runScriptInTermux(script(), 150_000L)
+                if (retry != null) res = retry
+                val still = findMissingCommand(res.output)
+                if (still != null) {
+                    res = res.copy(note = "Missing: '$still'. `pkg install $pkg` fail hua — Termux me manually `pkg install $pkg` karo.")
+                }
+            }
+        }
+        res
+    }
+
+    // ---------------------------------------------------------------------
+    // Run + auto repair for downloaded tools
     // ---------------------------------------------------------------------
 
     suspend fun runWithRepair(tool: Tool): RunOutcome = withContext(Dispatchers.IO) {
@@ -291,70 +511,80 @@ class AutoFixBot @Inject constructor(
     private suspend fun runViaTermux(tool: Tool, internalDir: File): RunOutcome? {
         val shared = syncToShared(tool, internalDir) ?: return null
         val sharedPath = shared.absolutePath
-        val runCmd = tool.runCommand.ifBlank { tool.repoName }
+        val runCmd = sanitizeUnrooted(tool.runCommand.ifBlank { tool.repoName })
+        if (runCmd.isBlank()) {
+            val updated = tool.copy(isReady = false, botNote = "Run command nahi mila")
+            runCatching { toolRepository.updateTool(updated) }
+            return RunOutcome(false, "Run command nahi mila", updated)
+        }
         val prepare = prepareCommands(shared)
-        val attempts = mutableListOf<String>()
-        val log = File(shared, ".toolhub_run.log")
+        val extraCmds = listOfNotNull(firstToken(runCmd).takeIf { it.isNotBlank() }) +
+            prepare.mapNotNull { firstToken(it).takeIf { c -> c.isNotBlank() } }
 
-        fun buildScript(cmd: String): String {
-            val prep = if (prepare.isEmpty()) "" else prepare.joinToString(" && ") + " ; "
-            return "cd \"$sharedPath\" && { $prep$cmd ; echo \"__TOOLHUB_EXIT__\$?\" ; } > .toolhub_run.log 2>&1"
-        }
+        fun scriptFor() = buildTermuxScript(
+            command = runCmd,
+            workdir = sharedPath,
+            installBaseDeps = true,
+            extraCommands = extraCmds,
+            prepare = prepare
+        )
 
-        runCatching { if (log.exists()) log.delete() }
         note("Bot: ${tool.name} Termux me run kar raha hai...")
-        termuxManager.runCommandInTermux(context, buildScript(runCmd), sharedPath, background = true)
-
-        var raw = waitForLog(log, 30_000L)
-        if (raw.isNullOrBlank()) {
-            val updated = tool.copy(isReady = true, botNote = "Bot: Termux me run bheja (output app tak nahi aaya)")
-            runCatching { toolRepository.updateTool(updated) }
-            note("Bot: ${tool.name} Termux me bhej diya")
-            return RunOutcome(true, "Tool Termux me run ho gaya. Output Termux app me dekho.", updated)
+        var res = runScriptInTermux(scriptFor(), 180_000L) ?: return null
+        if (res.success && !looksFailed(res.output)) {
+            return termuxSuccessOutcome(tool, res, "Bot: run OK (Termux)")
         }
 
-        var exit = parseExit(raw)
-        var clean = stripMarker(raw)
-        if (exit == null) {
-            val updated = tool.copy(isReady = true, botNote = "Bot: Termux me run bheja (abhi chal raha hai)")
-            runCatching { toolRepository.updateTool(updated) }
-            note("Bot: ${tool.name} Termux me chal raha hai")
-            return RunOutcome(true, clean.ifBlank { "Tool Termux me run ho raha hai." }, updated)
-        }
-        if (exit == 0 && !looksFailed(clean)) {
-            val updated = tool.copy(isReady = true, botNote = "Bot: run OK (Termux)")
-            runCatching { toolRepository.updateTool(updated) }
-            note("Bot: ${tool.name} chal gaya")
-            return RunOutcome(true, clean.ifBlank { "(no output)" }, updated)
-        }
+        val attempts = mutableListOf<String>()
 
-        val module = Regex("No module named ['\"]([\\w\\.]+)['\"]").find(clean)?.groupValues?.getOrNull(1)
+        val module = Regex("No module named ['\"]([\\w\\.]+)['\"]").find(res.output)?.groupValues?.getOrNull(1)
         if (module != null) {
             val top = module.substringBefore('.')
-            attempts += "Missing module '$top' install kiya"
+            attempts += "module '$top' install kiya"
             note("Bot: missing module '$top' install kar raha hai...")
-            termuxManager.runCommandInTermux(context, "pip install $top", sharedPath, background = true)
-            Thread.sleep(6000)
-            runCatching { if (log.exists()) log.delete() }
-            termuxManager.runCommandInTermux(context, buildScript(runCmd), sharedPath, background = true)
-            raw = waitForLog(log, 30_000L)
-            if (!raw.isNullOrBlank()) {
-                exit = parseExit(raw)
-                clean = stripMarker(raw)
-                if (exit == 0 && !looksFailed(clean)) {
-                    val updated = tool.copy(isReady = true, botNote = "Bot ne missing module '$top' install karke run kiya")
-                    runCatching { toolRepository.updateTool(updated) }
-                    note("Bot: ${tool.name} fix karke chal gaya")
-                    return RunOutcome(true, clean.ifBlank { "(no output)" }, updated)
-                }
+            runScriptInTermux(
+                buildTermuxScript("pip install $top", null, false, emptyList()),
+                180_000L
+            )
+            res = runScriptInTermux(scriptFor(), 180_000L) ?: res
+            if (res.success && !looksFailed(res.output)) {
+                return termuxSuccessOutcome(tool, res, "Bot ne missing module '$top' install karke run kiya")
             }
         }
 
-        val reason = "Run fail (Termux): " + (attempts.joinToString("; ") + " " + clean.lines().firstOrNull { it.isNotBlank() }.orEmpty()).trim()
+        val missing = findMissingCommand(res.output)
+        if (missing != null) {
+            val pkg = commandPackages[missing.lowercase()] ?: missing.lowercase()
+            attempts += "'$missing' -> pkg install $pkg"
+            note("Bot: missing command '$missing' install kar raha hai...")
+            runScriptInTermux(
+                buildTermuxScript("pkg install -y $pkg", null, false, emptyList()),
+                180_000L
+            )
+            res = runScriptInTermux(scriptFor(), 180_000L) ?: res
+            if (res.success && !looksFailed(res.output)) {
+                return termuxSuccessOutcome(tool, res, "Bot ne '$missing' install karke run kiya")
+            }
+        }
+
+        val stillMissing = findMissingCommand(res.output)
+        val reason = if (stillMissing != null) {
+            val pkg = commandPackages[stillMissing.lowercase()] ?: stillMissing.lowercase()
+            "Missing: '$stillMissing' — install nahi ho saka. Termux me `pkg install $pkg` karo."
+        } else {
+            "Run fail (Termux): " + (attempts.joinToString("; ") + " " + res.output.lines().firstOrNull { it.isNotBlank() }.orEmpty()).trim()
+        }
         val updated = tool.copy(isReady = false, botNote = reason.take(400))
         runCatching { toolRepository.updateTool(updated) }
         note("Bot: ${tool.name} abhi bhi fail — ${updated.botNote}")
-        return RunOutcome(false, clean.ifBlank { "Run fail" }, updated)
+        return RunOutcome(false, res.output.ifBlank { reason }, updated)
+    }
+
+    private suspend fun termuxSuccessOutcome(tool: Tool, res: ShellResult, noteText: String): RunOutcome {
+        val updated = tool.copy(isReady = true, botNote = noteText.take(400))
+        runCatching { toolRepository.updateTool(updated) }
+        note("Bot: ${tool.name} chal gaya")
+        return RunOutcome(true, res.output.ifBlank { "(no output)" }, updated)
     }
 
     private fun waitForLog(log: File, timeoutMs: Long): String? {
@@ -375,9 +605,9 @@ class AutoFixBot @Inject constructor(
         text.replace(Regex("__TOOLHUB_EXIT__\\d+"), "").trim()
 
     private suspend fun runLocally(prepared: Tool, dir: File): RunOutcome {
-        var cmd = prepared.runCommand.ifBlank { prepared.repoName }
+        var cmd = sanitizeUnrooted(prepared.runCommand.ifBlank { prepared.repoName })
         val prepare = prepareCommands(dir)
-        val prepPart = if (prepare.isEmpty()) "" else prepare.joinToString(" && ") + " ; "
+        val prepPart = if (prepare.isEmpty()) "" else prepare.joinToString(" ; ") + " ; "
         var output = executeShell("cd \"${dir.absolutePath}\" && $prepPart$cmd")
         if (!looksFailed(output)) {
             val updated = prepared.copy(isReady = true, botNote = "Bot: run OK")
@@ -404,10 +634,10 @@ class AutoFixBot @Inject constructor(
             }
         }
 
-        val missingCmd = Regex("([\\w\\-]+): (command )?not found").find(output)?.groupValues?.getOrNull(1)
+        val missingCmd = findMissingCommand(output)
         if (missingCmd != null) {
-            val pkg = packageForCommand(missingCmd)
-            if (pkg != null && TermuxManager.isTermuxInstalled(context)) {
+            val pkg = commandPackages[missingCmd.lowercase()] ?: missingCmd.lowercase()
+            if (TermuxManager.isTermuxInstalled(context)) {
                 termuxManager.executeInTermux(context, "pkg install -y $pkg") {}
                 attempts += "Termux me $pkg install bheja"
             }
@@ -511,7 +741,6 @@ class AutoFixBot @Inject constructor(
         val exe = files.firstOrNull { it.canExecute() && !it.name.contains('.') }
         if (exe != null) return "./${exe.name}"
 
-        // Recursive fallback (sub-folders ke andar entry script)
         val allFiles = runCatching {
             dir.walkTopDown().maxDepth(3).filter { it.isFile }.take(200).toList()
         }.getOrDefault(emptyList())
@@ -541,17 +770,8 @@ class AutoFixBot @Inject constructor(
         return fallback
     }
 
-    private fun packageForCommand(command: String): String? = when (command.lowercase()) {
-        "python", "python3" -> "python"
-        "node", "npm", "npx" -> "nodejs"
-        "pip", "pip3" -> "python-pip"
-        "ruby" -> "ruby"
-        "perl" -> "perl"
-        "git" -> "git"
-        "curl" -> "curl"
-        "wget" -> "wget"
-        else -> null
-    }
+    private fun packageForCommand(command: String): String? =
+        commandPackages[command.lowercase().substringAfterLast('/')]
 
     private fun pythonBinary(): String? =
         listOf("python3", "python").firstOrNull { commandExists(it) }
