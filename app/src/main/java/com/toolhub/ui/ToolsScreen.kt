@@ -48,7 +48,6 @@ fun ToolsScreen(viewModel: MainViewModel) {
     var selectedCategory by remember { mutableStateOf<ToolCategory?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
     var toolName by remember { mutableStateOf("") }
-    var toolDesc by remember { mutableStateOf("") }
     var toolPurpose by remember { mutableStateOf("") }
     var dialogMessage by remember { mutableStateOf("") }
 
@@ -58,7 +57,6 @@ fun ToolsScreen(viewModel: MainViewModel) {
                 showAddDialog = false
                 dialogMessage = ""
                 toolName = ""
-                toolDesc = ""
                 toolPurpose = ""
                 query = ""
                 viewModel.resetAddToolState()
@@ -125,8 +123,7 @@ fun ToolsScreen(viewModel: MainViewModel) {
                 text = "Add Tool",
                 onClick = {
                     toolName = query.trim()
-                    toolDesc = ""
-                    toolPurpose = ""
+                        toolPurpose = ""
                     dialogMessage = ""
                     viewModel.resetAddToolState()
                     showAddDialog = true
@@ -237,15 +234,6 @@ fun ToolsScreen(viewModel: MainViewModel) {
                         colors = dialogFieldColors()
                     )
                     OutlinedTextField(
-                        value = toolDesc,
-                        onValueChange = { toolDesc = it },
-                        label = { Text("Description") },
-                        modifier = Modifier.fillMaxWidth(),
-                        maxLines = 3,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = dialogFieldColors()
-                    )
-                    OutlinedTextField(
                         value = toolPurpose,
                         onValueChange = { toolPurpose = it },
                         label = { Text("Ye tool ye kaam karta hai (ek line)") },
@@ -255,7 +243,7 @@ fun ToolsScreen(viewModel: MainViewModel) {
                         colors = dialogFieldColors()
                     )
                     Text(
-                        "Bot pehle GitHub pe check karega. Tool mojood hua to save hoga, warna 'Ye tool GitHub pe mojood nahi hai' dikhega.",
+                        "Bot 5 sec me GitHub pe check karega. Tool mojood hua to save hoga, warna add nahi hoga.",
                         color = Color(0xFF94A3B8),
                         fontSize = 11.sp
                     )
@@ -280,7 +268,7 @@ fun ToolsScreen(viewModel: MainViewModel) {
                     text = if (addToolState is AddToolState.Checking) "Checking..." else "Save",
                     onClick = {
                         dialogMessage = ""
-                        viewModel.addCustomTool(toolName, toolDesc, toolPurpose)
+                        viewModel.addCustomTool(toolName, "", toolPurpose)
                     },
                     enabled = toolName.trim().isNotEmpty() && addToolState !is AddToolState.Checking && !isLoading
                 )

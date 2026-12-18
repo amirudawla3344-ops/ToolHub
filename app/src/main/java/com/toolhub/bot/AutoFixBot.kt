@@ -1,6 +1,7 @@
 package com.toolhub.bot
 
 import android.content.Context
+import android.os.Build
 import android.os.Environment
 import com.toolhub.ai.AiBrainService
 import com.toolhub.ai.AiChatService
@@ -365,7 +366,14 @@ command -v g++ >/dev/null 2>&1 || ln -sf "${'$'}(command -v clang++)" "${'$'}PRE
         sb.appendLine("sudo() { \"\$@\"; }")
         sb.appendLine("su() { if [ \"\${1:-}\" = \"-c\" ]; then shift; sh -c \"\$*\"; else \"\$@\"; fi; }")
         if (!workdir.isNullOrBlank()) {
-            sb.appendLine("cd \"$workdir\" 2>/dev/null || cd \"\$HOME\"")
+            val safeName = File(workdir).name.ifBlank { "tool" }
+            val dst = "\$HOME/.toolhub/$safeName"
+            sb.appendLine("mkdir -p \"\$HOME/.toolhub\" 2>/dev/null || true")
+            sb.appendLine("rm -rf \"$dst\" 2>/dev/null; mkdir -p \"$dst\" 2>/dev/null || true")
+            sb.appendLine("cp -r \"$workdir/.\" \"$dst/\" 2>/dev/null || true")
+            sb.appendLine("chmod -R u+rwX \"$dst\" 2>/dev/null || true")
+            sb.appendLine("find \"$dst\" -maxdepth 3 -type f \\( -name '*.sh' -o ! -name '*.*' \\) -exec chmod +x {} + 2>/dev/null || true")
+            sb.appendLine("cd \"$dst\" 2>/dev/null || cd \"\$HOME\"")
         }
         if (installBaseDeps) sb.appendLine(baseDepsScript())
         val extra = commandPackagesScript(extraCommands)
@@ -390,15 +398,31 @@ command -v g++ >/dev/null 2>&1 || ln -sf "${'$'}(command -v clang++)" "${'$'}PRE
             sent = msg.startsWith("Command sent")
         }
         if (!sent) return null
+        if (!waitForFile(log, 8000L)) {
+            return ShellResult(false, "", "Termux command nahi chali. " + termuxSetupHint())
+        }
         val raw = waitForLog(log, timeoutMs)
         if (raw.isNullOrBlank()) {
-            return ShellResult(false, "", "Termux se output nahi aaya. Termux me storage permission do: termux-setup-storage")
+            return ShellResult(false, "", "Command ${timeoutMs / 1000} sec me khatam nahi hua. " + termuxSetupHint())
         }
         val exit = parseExit(raw)
         val clean = stripMarker(raw)
         val ok = exit == null || exit == 0
         val noteText = if (exit == null) "Command abhi chal raha hai (timeout tak finish nahi hua)." else ""
         return ShellResult(ok, clean, noteText)
+    }
+
+    fun isAllFilesAccessGranted(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
+        } else true
+
+    fun termuxSetupHint(): String {
+        val parts = mutableListOf<String>()
+        if (!TermuxManager.isTermuxInstalled(context)) parts += "Termux install karo (F-Droid se)"
+        if (!isAllFilesAccessGranted()) parts += "App ko Settings > Special access > All files access do (NH tab me 'Allow Files' button)"
+        parts += "Termux me ye command chalao: echo 'allow-external-apps=true' >> ~/.termux/termux.properties && termux-reload-settings && termux-setup-storage"
+        return parts.joinToString(". ") + "."
     }
 
     private fun sendScriptInTermux(scriptBody: String, logName: String = ".toolhub_deps.log") {
@@ -463,7 +487,12 @@ command -v g++ >/dev/null 2>&1 || ln -sf "${'$'}(command -v clang++)" "${'$'}PRE
         val firstRes = runScriptInTermux(script(), 150_000L)
         if (firstRes == null) {
             val out = termuxManager.runViaTermux(context, "NetHunter", cmd)
-            return@withContext ShellResult(!looksFailed(out), out, "Termux command bheji nahi ja saki — local shell me chala.")
+            val why = if (TermuxManager.isTermuxInstalled(context)) {
+                "Termux command nahi bheji ja saki — local shell me chala. " + termuxSetupHint()
+            } else {
+                "Termux installed nahi hai — local shell me chala."
+            }
+            return@withContext ShellResult(!looksFailed(out), out, why)
         }
         var res: ShellResult = firstRes
 
@@ -526,7 +555,14 @@ command -v g++ >/dev/null 2>&1 || ln -sf "${'$'}(command -v clang++)" "${'$'}PRE
             if (termuxOutcome != null) return@withContext termuxOutcome
             note("Bot: Termux path share nahi hua, local run try kar raha hai")
         }
-        runLocally(prepared, dir)
+        val local = runLocally(prepared, dir)
+        if (!local.success) {
+            val hint = termuxSetupHint()
+            val updated = local.tool.copy(botNote = (hint + " | " + local.tool.botNote).take(400))
+            runCatching { toolRepository.updateTool(updated) }
+            return@withContext RunOutcome(false, local.output, updated)
+        }
+        local
     }
 
     private suspend fun runViaTermux(tool: Tool, internalDir: File): RunOutcome? {
@@ -552,6 +588,13 @@ command -v g++ >/dev/null 2>&1 || ln -sf "${'$'}(command -v clang++)" "${'$'}PRE
 
         note("Bot: ${tool.name} Termux me run kar raha hai...")
         var res = runScriptInTermux(scriptFor(), 180_000L) ?: return null
+        if (res.output.isBlank() && res.note.isNotBlank()) {
+            val hint = res.note
+            val updated = tool.copy(isReady = false, botNote = hint.take(400))
+            runCatching { toolRepository.updateTool(updated) }
+            note("Bot: ${tool.name} run nahi hua — $hint")
+            return RunOutcome(false, hint, updated)
+        }
         if (res.success && !looksFailed(res.output)) {
             return termuxSuccessOutcome(tool, res, "Bot: run OK (Termux)")
         }
@@ -593,7 +636,10 @@ command -v g++ >/dev/null 2>&1 || ln -sf "${'$'}(command -v clang++)" "${'$'}PRE
             val pkg = commandPackages[stillMissing.lowercase()] ?: stillMissing.lowercase()
             "Missing: '$stillMissing' — install nahi ho saka. Termux me `pkg install $pkg` karo."
         } else {
-            "Run fail (Termux): " + (attempts.joinToString("; ") + " " + res.output.lines().firstOrNull { it.isNotBlank() }.orEmpty()).trim()
+            val base = res.output.lines().firstOrNull { it.isNotBlank() }.orEmpty()
+            "Run fail (Termux): " + listOf(attempts.joinToString("; "), base, res.note)
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
         }
         val updated = tool.copy(isReady = false, botNote = reason.take(400))
         runCatching { toolRepository.updateTool(updated) }
@@ -606,6 +652,15 @@ command -v g++ >/dev/null 2>&1 || ln -sf "${'$'}(command -v clang++)" "${'$'}PRE
         runCatching { toolRepository.updateTool(updated) }
         note("Bot: ${tool.name} chal gaya")
         return RunOutcome(true, res.output.ifBlank { "(no output)" }, updated)
+    }
+
+    private fun waitForFile(file: File, timeoutMs: Long): Boolean {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) {
+            if (file.exists()) return true
+            Thread.sleep(200)
+        }
+        return file.exists()
     }
 
     private fun waitForLog(log: File, timeoutMs: Long): String? {
@@ -727,6 +782,14 @@ command -v g++ >/dev/null 2>&1 || ln -sf "${'$'}(command -v clang++)" "${'$'}PRE
                     else -> "./${candidateFile.name}"
                 }
             }
+            val parts = current.split(Regex("\\s+"))
+            if (parts.size >= 3 && (parts[0] == "python" || parts[0] == "python3") && parts[1] == "-m") {
+                val mod = parts[2]
+                val modPath = mod.replace('.', '/')
+                if (File(dir, modPath).isDirectory || File(dir, "$modPath.py").exists()) {
+                    return "${py ?: "python3"} -m $mod"
+                }
+            }
             if (first.isNotBlank() && commandExists(first)) return current
         }
 
@@ -745,6 +808,16 @@ command -v g++ >/dev/null 2>&1 || ln -sf "${'$'}(command -v clang++)" "${'$'}PRE
                 else -> "./${script.name}"
             }
         }
+
+        val pyBin = py ?: "python3"
+        val entries = dir.listFiles().orEmpty()
+        val pkgDirs = entries.filter {
+            it.isDirectory && it.name.matches(Regex("[A-Za-z_][A-Za-z0-9_]*")) && File(it, "__main__.py").exists()
+        }
+        val repoPkg = pkgDirs.firstOrNull { it.name.equals(tool.repoName, ignoreCase = true) }
+        if (repoPkg != null) return "$pyBin -m ${repoPkg.name}"
+        pkgDirs.firstOrNull()?.let { return "$pyBin -m ${it.name}" }
+        consoleScripts(dir).firstOrNull()?.let { return it }
 
         val anyPy = files.firstOrNull {
             it.extension.equals("py", true) &&
@@ -789,6 +862,66 @@ command -v g++ >/dev/null 2>&1 || ln -sf "${'$'}(command -v clang++)" "${'$'}PRE
         if (names.isEmpty()) notes += "Repo khali tha"
         notes += "Direct entry nahi mila — Run par bot build/install try karega"
         return fallback
+    }
+
+    private fun consoleScripts(dir: File): List<String> {
+        val result = mutableListOf<String>()
+        val py = pythonBinary() ?: "python3"
+        fun addEntry(entry: String) {
+            val target = entry.substringAfter('=', "").trim().trim('"', '\'')
+            val module = target.substringBefore(':').trim()
+            val func = target.substringAfter(':', "").trim()
+            if (!module.matches(Regex("[A-Za-z_][A-Za-z0-9_.]*"))) return
+            if (func.isBlank()) {
+                result += "$py -m $module"
+            } else if (func.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) {
+                result += "$py -c \"from $module import $func; $func()\""
+            }
+        }
+        val pyproject = File(dir, "pyproject.toml")
+        if (pyproject.exists()) {
+            runCatching {
+                var inScripts = false
+                pyproject.readLines().forEach { raw ->
+                    val t = raw.trim()
+                    if (t.startsWith("[")) {
+                        inScripts = t == "[project.scripts]"
+                    } else if (inScripts && t.contains("=")) {
+                        addEntry(t)
+                    }
+                }
+            }
+        }
+        val setupCfg = File(dir, "setup.cfg")
+        if (setupCfg.exists()) {
+            runCatching {
+                var inEntryPoints = false
+                var inConsole = false
+                setupCfg.readLines().forEach { raw ->
+                    val t = raw.trim()
+                    if (t.startsWith("[")) {
+                        inEntryPoints = t == "[options.entry_points]"
+                        inConsole = false
+                    } else if (inEntryPoints && t.startsWith("console_scripts")) {
+                        inConsole = true
+                    } else if (inConsole && t.contains("=")) {
+                        addEntry(t)
+                    } else if (inEntryPoints && t.isNotBlank() && !t.startsWith("#")) {
+                        inConsole = false
+                    }
+                }
+            }
+        }
+        val setupPy = File(dir, "setup.py")
+        if (setupPy.exists()) {
+            runCatching {
+                val text = setupPy.readText()
+                Regex("['\"]([A-Za-z0-9_.-]+)\\s*=\\s*([A-Za-z0-9_.]+:[A-Za-z0-9_]+)['\"]").findAll(text).forEach { m ->
+                    addEntry(m.groupValues[1] + "=" + m.groupValues[2])
+                }
+            }
+        }
+        return result
     }
 
     private fun packageForCommand(command: String): String? =

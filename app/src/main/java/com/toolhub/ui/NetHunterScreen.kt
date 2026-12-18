@@ -1,5 +1,12 @@
 package com.toolhub.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -52,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.toolhub.ai.KaliCommands
 import com.toolhub.model.TerminalLineKind
+import com.toolhub.util.TermuxManager
 
 private val NHBlue = Color(0xFF36C5FF)
 private val NHDeepBlue = Color(0xFF1B4FD8)
@@ -67,6 +76,8 @@ fun NetHunterScreen(viewModel: MainViewModel, onOpenSettings: () -> Unit) {
     val suggested by viewModel.suggestedCommand.collectAsState()
     val error by viewModel.error.collectAsState()
 
+    val ctx = LocalContext.current
+    val setupCmd = "echo 'allow-external-apps=true' >> ~/.termux/termux.properties && termux-reload-settings && termux-setup-storage"
     var mode by remember { mutableStateOf(NHMode.TERMINAL) }
     var input by remember { mutableStateOf("") }
     var cmdQuery by remember { mutableStateOf("") }
@@ -151,6 +162,47 @@ fun NetHunterScreen(viewModel: MainViewModel, onOpenSettings: () -> Unit) {
             }
             IconButton(onClick = onOpenSettings) {
                 Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = NHGreen)
+            }
+        }
+
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SetupChip("Termux Setup") {
+                runCatching {
+                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("Termux setup", setupCmd))
+                }
+                viewModel.terminalNotice("Setup command copy ho gaya. Termux kholo, paste karke Enter dabao — phir dobara Run karo.", TerminalLineKind.INFO)
+                if (!TermuxManager.openTermux(ctx)) {
+                    runCatching {
+                        ctx.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse("https://f-droid.org/packages/com.termux/"))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                }
+            }
+            SetupChip("Allow Files") {
+                runCatching {
+                    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${ctx.packageName}"))
+                    } else {
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
+                    }
+                    ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }.onFailure {
+                    runCatching {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                    }
+                }
             }
         }
 
@@ -532,4 +584,20 @@ private fun KeyCap(label: String, onClick: () -> Unit) {
     ) {
         Text(label, color = Color(0xFF9FD6FF), fontFamily = FontFamily.Monospace, fontSize = 11.sp)
     }
+}
+
+
+@Composable
+private fun SetupChip(text: String, onClick: () -> Unit) {
+    Text(
+        text,
+        color = NHGreen,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF0E2233))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    )
 }
