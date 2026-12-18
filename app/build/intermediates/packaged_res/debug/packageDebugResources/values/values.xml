@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="accent_green">#22C55E</color>
+    <color name="accent_orange">#F97316</color>
+    <color name="accent_red">#EF4444</color>
+    <color name="background_dark">#0A0E17</color>
+    <color name="border_color">#1E293B</color>
+    <color name="card_bg">#0F172A</color>
+    <color name="error_red">#EF4444</color>
+    <color name="glow_blue">#00D4FF</color>
+    <color name="glow_purple">#A855F7</color>
+    <color name="input_bg">#1E293B</color>
+    <color name="primary_blue">#00D4FF</color>
+    <color name="primary_cyan">#06B6D4</color>
+    <color name="primary_purple">#A855F7</color>
+    <color name="success_green">#22C55E</color>
+    <color name="surface_dark">#121826</color>
+    <color name="surface_variant">#1A2234</color>
+    <color name="text_muted">#64748B</color>
+    <color name="text_primary">#F8FAFC</color>
+    <color name="text_secondary">#94A3B8</color>
+    <color name="warning_amber">#F59E0B</color>
+    <string name="ai_brain_hint">Ask Brain... (e.g. \"Show me 300 tools\", \"Only net tools\")</string>
+    <string name="app_name">ToolHub</string>
+    <string name="copied_to_clipboard">Clipboard pe copy ho gaya</string>
+    <string name="error_occurred">Error aaya: %s</string>
+    <string name="fetching_code">Code la rahe hain...</string>
+    <string name="get_code">Get Code</string>
+    <string name="github_search">GitHub par search kar rahe hain...</string>
+    <string name="grant_storage_permission">Storage permission dein</string>
+    <string name="install">Install</string>
+    <string name="install_complete">Install ho gaya!</string>
+    <string name="install_failed">Install fail ho gaya</string>
+    <string name="installed">Installed</string>
+    <string name="installing">Install kar rahe hain...</string>
+    <string name="loading_tools">Tools dhoondh rahe hain...</string>
+    <string name="no_tools_found">Koi tool nahi mila</string>
+    <string name="not_installed">Not Installed</string>
+    <string name="root_wala_hai">Root Wala Hai</string>
+    <string name="run">Run</string>
+    <string name="run_tool">Run Tool</string>
+    <string name="running_tool">Tool chala rahe hain...</string>
+    <string name="send">Send</string>
+    <string name="termux_not_found">Termux nahi mila. Please Termux install karein.</string>
+    <string name="tool_running">Tool chal raha hai</string>
+    <string name="unroot_wala_hai">Unroot Wala Hai</string>
+    <string name="welcome_message">Namaste! Main ToolHub ka AI Brain hoon. Mujhe bolo kya chahiye:\n• \"Show me 300 tools\" - 300 tools dikhaunga\n• \"Only net tools\" - Sirf network tools\n• \"Only unroot tools\" - Sirf bina root ke tools\n• \"Only website tools\" - Website tools\n• Kisi tool ka naam bolo - Uska code dikhaunga</string>
+    <style name="Theme.ToolHub" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorBackground">@color/background_dark</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+    </style>
+</resources>

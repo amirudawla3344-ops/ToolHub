@@ -330,24 +330,13 @@ class AiBrainService @Inject constructor(
             }
         }
 
-        val queries = listOf("\"$clean\" in:name", "$clean in:name", clean)
-        var lastError: Exception? = null
-        for (query in queries) {
-            try {
-                val response = gitHubApiService.searchRepositories(query, perPage = 10)
-                val items = response.items
-                if (items.isNotEmpty()) {
-                    val exact = items.firstOrNull { it.name.equals(clean, ignoreCase = true) }
-                        ?: items.firstOrNull { it.name.contains(clean, ignoreCase = true) }
-                        ?: items.first()
-                    return convertToTool(exact, null)
-                }
-            } catch (e: Exception) {
-                lastError = e
-            }
-        }
-        if (lastError != null) throw lastError
-        return null
+        val response = gitHubApiService.searchRepositories("$clean in:name", perPage = 10)
+        val items = response.items
+        if (items.isEmpty()) return null
+        val exact = items.firstOrNull { it.name.equals(clean, ignoreCase = true) }
+            ?: items.firstOrNull { it.name.contains(clean, ignoreCase = true) }
+            ?: items.first()
+        return convertToTool(exact, null)
     }
 
     suspend fun getToolCode(owner: String, repo: String): String {

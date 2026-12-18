@@ -23,6 +23,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
 
 sealed class LookupOutcome {
@@ -181,14 +183,17 @@ class AutoFixBot @Inject constructor(
         if (name.isBlank()) return@withContext LookupOutcome.NotFound("Tool ka naam likho")
         note("Bot GitHub pe '$name' dhoond raha hai...")
         try {
-            val found = aiBrainService.findToolByName(name)
+            val found = withTimeout(4500L) { aiBrainService.findToolByName(name) }
             if (found != null) {
                 note("Bot: '${found.name}' GitHub pe mil gaya")
                 LookupOutcome.Found(found)
             } else {
                 note("Bot: '$name' GitHub pe mojood nahi hai")
-                LookupOutcome.NotFound("Ye tool GitHub pe mojood nahi hai — '$name' nahi mila")
+                LookupOutcome.NotFound("Ye tool GitHub pe mojood nahi hai — '$name' nahi mila, add nahi kiya")
             }
+        } catch (e: TimeoutCancellationException) {
+            note("Bot: '$name' 5 sec me GitHub pe nahi mila")
+            LookupOutcome.NotFound("5 sec me GitHub pe nahi mila — '$name' add nahi kiya. Spelling check karo ya owner/repo likho.")
         } catch (e: Exception) {
             val raw = e.message ?: ""
             when {
